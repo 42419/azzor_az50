@@ -33,8 +33,10 @@ fn build_msvc(out: &Path, manifest: &Path) -> Option<PathBuf> {
     // rc.exe interprets the script in the ANSI code page unless told otherwise,
     // which garbles the Chinese FileDescription on non-CJK build machines, and
     // a full icon path keeps the lookup independent of the working directory.
+    // rc.exe treats backslashes inside quoted strings as escapes, so double them.
     let icon = manifest.join("icon.ico");
-    let patched = src.replace("\"icon.ico\"", &format!("\"{}\"", icon.display()));
+    let icon_escaped = icon.to_string_lossy().replace('\\', "\\\\");
+    let patched = src.replace("\"icon.ico\"", &format!("\"{icon_escaped}\""));
     let rc_file = out.join("app_msvc.rc");
     std::fs::write(&rc_file, format!("#pragma code_page(65001)\n{}", patched)).ok()?;
 
