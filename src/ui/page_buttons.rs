@@ -1,102 +1,133 @@
-//! Button assignment page: clickable mouse diagram and function list.
+//! Button assignment page: key selector, mouse preview and function catalogue.
 
-use super::*;
+use tessera_components::alignment::{CrossAxisAlignment, MainAxisAlignment};
+use tessera_components::column::column;
+use tessera_components::flow_row::flow_row;
+use tessera_components::image::image;
+use tessera_components::md3::chip::chip;
+use tessera_components::md3::modifier::ModifierExt as _;
+use tessera_components::md3::scrollable::ScrollableController;
+use tessera_components::md3::text::text;
+use tessera_components::row::row;
+use tessera_components::spacer::spacer;
+use tessera_foundation::modifier::ModifierExt as _;
+use tessera_ui::{Dp, Modifier, State, remember};
 
-impl App {
-    pub(crate) fn page_buttons(&mut self, r: Rect) {
-        let lw = (r.w as f32 * 0.44) as i32;
-        let (left, right) = self.columns(r, lw);
+use super::state::*;
+use super::widgets::section;
+use crate::model::*;
 
-        self.panel(left, CARD_RADIUS);
-        self.c.text(self.f.small, "点击图示按键进行设置", left.x + self.px(20.0), left.y + self.px(16.0), self.th.text_mute);
-        self.draw_mouse(
-            Rect::new(left.x, left.y + self.px(24.0), left.w, left.h - self.px(44.0)),
-            true,
-            Some(self.sel_key),
-            true,
-        );
+pub fn page_buttons(st: State<UiState>) {
+    let sel = st.with(|v| v.sel_key).min(5);
 
-        self.panel(right, CARD_RADIUS);
-        let idx = self.sel_key.min(5);
-        let keynames = ["左键", "右键", "中键", "侧键 后", "侧键 前", "DPI 键"];
-        self.c.text(
-            self.f.h2,
-            &format!("{} · 按键 {}", idx + 1, keynames[idx]),
-            right.x + self.px(22.0),
-            right.y + self.px(18.0),
-            self.th.text,
-        );
-        self.c.text(
-            self.f.small,
-            &format!("当前功能：{}", fn_label(self.s.keys[idx], &self.s.macros)),
-            right.x + self.px(22.0),
-            right.y + self.px(48.0),
-            self.th.accent,
-        );
-
-        let list_top = right.y + self.px(78.0);
-        let list = Rect::new(right.x + self.px(12.0), list_top, right.w - self.px(24.0), right.bottom() - list_top - self.px(12.0));
-        let oldclip = self.c.clip_to(list);
-        let mut y = list.y - self.scroll_buttons;
-        let groups = [G_MOUSE, G_DPI, G_MEDIA, G_ADV, G_MACRO, G_DISABLE];
-        let mut id = 900u32;
-        for g in groups {
-            if g == G_MACRO {
-                self.c.text(self.f.tiny, group_name(g), list.x + self.px(8.0), y + self.px(4.0), self.th.text_mute);
-                y += self.px(22.0);
-                for m in self.s.macros.clone() {
-                    let item = Rect::new(list.x + self.px(4.0), y, list.w - self.px(8.0), self.px(34.0));
-                    if item.y >= list.y && item.bottom() <= list.bottom() {
-                        let bind = macro_fn(m.id);
-                        if self.list_item(id, item, &format!("宏 · {}", m.name), self.s.keys[idx] == bind) {
-                            self.s.keys[idx] = bind;
-                        }
-                        id += 1;
-                    }
-                    y += self.px(36.0);
-                }
-                continue;
-            }
-            self.c.text(self.f.tiny, group_name(g), list.x + self.px(8.0), y + self.px(4.0), self.th.text_mute);
-            y += self.px(22.0);
-            for f in FN_TABLE.iter().filter(|f| f.group == g) {
-                let item = Rect::new(list.x + self.px(4.0), y, list.w - self.px(8.0), self.px(34.0));
-                if item.y >= list.y && item.bottom() <= list.bottom() {
-                    if self.list_item(id, item, f.name, self.s.keys[idx] == f.id) {
-                        self.s.keys[idx] = f.id;
-                    }
-                    id += 1;
-                }
-                y += self.px(36.0);
-            }
-        }
-        let content_h = y - list.y + self.scroll_buttons;
-        self.c.restore_clip(oldclip);
-        let (offset, max) = self.wheel_scroll(list, self.scroll_buttons, content_h);
-        self.scroll_buttons = offset;
-        self.scrollbar(list, self.scroll_buttons, content_h, max);
-    }
-
-    fn list_item(&mut self, id: u32, r: Rect, label: &str, selected: bool) -> bool {
-        let hov = self.hit(r);
-        if hov {
-            self.hot = id;
-        }
-        if selected {
-            self.c.fill_round(r, self.px(8.0), self.th.accent_dim);
-        } else if hov {
-            self.c.fill_round(r, self.px(8.0), self.th.card_hi);
-        }
-        self.c.text(
-            self.f.body,
-            label,
-            r.x + self.px(12.0),
-            r.y + self.px(8.0),
-            if selected { self.th.text } else { self.th.text_dim },
-        );
-        if selected {
-            self.c.fill_round(Rect::new(r.x, r.y + self.px(9.0), self.px(3.0), r.h - self.px(18.0)), 2, self.th.accent);
-        }
-        hov && self.clicked
-    }
+    column()
+        .modifier(Modifier::new().fill_max_size())
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .children(move || {
+            row()
+                .modifier(Modifier::new().fill_max_size())
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .children(move || {
+                    column()
+                        .modifier(Modifier::new().width(Dp(292.0)))
+                        .children(move || {
+                    section()
+                        .title("选择按键")
+                        .subtitle("点击按键名称后进行功能设置")
+                        .child(move || {
+                            let img = st.with(|v| v.mouse_img.clone());
+                            column()
+                                .modifier(Modifier::new().width(Dp(250.0)))
+                                .main_axis_alignment(MainAxisAlignment::Center)
+                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                .children(move || {
+                                    let img = img.clone();
+                                    if let Some(im) = img {
+                                        image()
+                                            .painter(im)
+                                            .modifier(Modifier::new().width(Dp(132.0)).height(Dp(244.0)));
+                                    }
+                                    spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                    for (i, name) in KEY_NAMES.iter().enumerate() {
+                                        let st1 = st;
+                                        chip()
+                                            .filter(*name)
+                                            .selected(sel == i)
+                                            .on_click(move || st1.with_mut(|u| u.sel_key = i));
+                                    }
+                                });
+                        });
+                    });
+                    spacer().modifier(Modifier::new().width(Dp(16.0)));
+                    column()
+                        .modifier(Modifier::new().weight(1.0))
+                        .children(move || {
+                    section()
+                        .title(format!("{} · 按键 {}", KEY_NAMES[sel], sel + 1))
+                        .subtitle(format!(
+                            "当前功能：{}  —  在下方列表中选择新的功能",
+                            fn_label(
+                                st.with(|v| v.s.keys[sel]),
+                                &st.with(|v| v.s.macros.clone())
+                            )
+                        ))
+                        .child(move || {
+                            let s = st.with(|v| v.s.clone());
+                            let scroll = remember(ScrollableController::new);
+                            column()
+                                .modifier(
+                                    Modifier::new()
+                                        .fill_max_width()
+                                        .height(Dp(470.0))
+                                        .vertical_scroll(scroll),
+                                )
+                                .cross_axis_alignment(CrossAxisAlignment::Start)
+                                .children(move || {
+                                    let s = s.clone();
+                                    let groups = [G_MOUSE, G_DPI, G_MEDIA, G_ADV, G_MACRO, G_DISABLE];
+                                    for g in groups {
+                                        text(group_name(g).to_string()).size(Dp(13.0));
+                                        spacer().modifier(Modifier::new().height(Dp(4.0)));
+                                        let key = s.keys[sel];
+                                        let group_macros = s.macros.clone();
+                                        flow_row()
+                                            .modifier(Modifier::new().fill_max_width())
+                                            .item_spacing(Dp(6.0))
+                                            .line_spacing(Dp(2.0))
+                                            .children(move || {
+                                                if g == G_MACRO {
+                                                    for m in group_macros.iter() {
+                                                        let st1 = st;
+                                                        let id = macro_fn(m.id);
+                                                        chip()
+                                                            .filter(format!("宏 · {}", m.name))
+                                                            .selected(key == id)
+                                                            .on_click(move || {
+                                                                st1.with_mut(|u| {
+                                                                    u.s.keys[sel] = id
+                                                                })
+                                                            });
+                                                    }
+                                                    return;
+                                                }
+                                                for f in FN_TABLE.iter().filter(|f| f.group == g) {
+                                                    let st1 = st;
+                                                    let id = f.id;
+                                                    chip()
+                                                        .filter(f.name)
+                                                        .selected(key == id)
+                                                        .on_click(move || {
+                                                            st1.with_mut(|u| {
+                                                                u.s.keys[sel] = id
+                                                            })
+                                                        });
+                                                }
+                                            });
+                                        spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                    }
+                                });
+                        });
+                        });
+                });
+        });
 }

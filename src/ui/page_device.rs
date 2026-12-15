@@ -1,129 +1,231 @@
 //! Device overview page: mouse preview, live status tiles, config summary.
 
-use super::*;
-use crate::device::pct_battery;
+use tessera_components::alignment::{CrossAxisAlignment, MainAxisAlignment};
+use tessera_components::column::column;
+use tessera_components::image::image;
+use tessera_components::md3::button::button;
+use tessera_components::md3::card::{card, CardVariant};
+use tessera_components::md3::text::text;
+use tessera_components::row::row;
+use tessera_components::spacer::spacer;
+use tessera_foundation::modifier::ModifierExt as _;
+use tessera_ui::{Dp, Modifier, State};
 
-impl App {
-    pub(crate) fn page_device(&mut self, r: Rect) {
-        let gap = self.px(COL_GAP);
-        let left_w = (r.w as f32 * 0.52) as i32;
-        let (left, right) = self.columns(r, left_w);
+use super::state::*;
+use super::widgets::{kv_row, section};
+use crate::model::*;
 
-        self.panel(left, CARD_RADIUS);
-        self.draw_mouse(
-            Rect::new(left.x, left.y + self.px(20.0), left.w, left.h - self.px(40.0)),
-            false,
-            Some(self.sel_key),
-            true,
-        );
+fn stat_card(label: String, value: String, sub: String) {
+    card()
+        .variant(CardVariant::Filled)
+        .modifier(Modifier::new().weight(1.0))
+        .content(move || {
+            let label = label.clone();
+            let value = value.clone();
+            let sub = sub.clone();
+            column()
+                .modifier(Modifier::new().fill_max_width().padding_all(Dp(18.0)))
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .children(move || {
+                    let label = label.clone();
+                    let value = value.clone();
+                    let sub = sub.clone();
+                    text(label.clone()).size(Dp(12.0));
+                    text(value.clone()).size(Dp(24.0));
+                    text(sub.clone()).size(Dp(12.0));
+                });
+        });
+}
 
-        let info = self.link.info.as_ref();
-        let battery = info.map(|i| format!("{}%", pct_battery(i))).unwrap_or_else(|| "—".into());
-        let power = match info {
-            None => "未读取".to_string(),
-            Some(i) if i.charging != 0 => "充电中".to_string(),
-            Some(_) => "电池供电".to_string(),
-        };
-        let connection = if self.link.is_connected() {
-            if self.link.wired { "USB 有线" } else { "2.4G 无线" }
-        } else {
-            "—"
-        };
-        let polling = if self.link.is_connected() {
-            format!("轮询 {} Hz", self.s.rate)
-        } else {
-            "—".to_string()
-        };
-        let firmware = info
-            .map(|i| format!("v{}.{}", i.fw >> 8, i.fw & 0xFF))
-            .unwrap_or_else(|| "—".into());
-        let stats: [(&str, String, String); 4] = [
-            ("电量", battery, power),
-            ("连接", connection.into(), polling),
-            ("固件", firmware, String::from("AZ50 / 0x3311")),
-            (
-                "当前 DPI",
-                format!("{}", self.s.dpi[self.s.dpi_active.min(4) as usize]),
-                String::from("档位 1 – 5"),
-            ),
-        ];
-        let cw = (right.w - gap) / 2;
-        let chh = self.px(104.0);
-        for (i, (t, v, sub)) in stats.iter().enumerate() {
-            let x = right.x + (i as i32 % 2) * (cw + gap);
-            let y = right.y + (i as i32 / 2) * (chh + gap);
-            let card = Rect::new(x, y, cw, chh);
-            self.panel(card, 14.0);
-            self.c.text(self.f.tiny, t, card.x + self.px(18.0), card.y + self.px(16.0), self.th.text_mute);
-            self.c.text_clipped(
-                self.f.num_big,
-                v,
-                Rect::new(card.x + self.px(16.0), card.y + self.px(34.0), card.w - self.px(28.0), self.px(40.0)),
-                self.th.text,
-                DT_LEFT,
-            );
-            self.c.text_clipped(
-                self.f.tiny,
-                sub,
-                Rect::new(card.x + self.px(16.0), card.y + self.px(78.0), card.w - self.px(28.0), self.px(16.0)),
-                self.th.text_mute,
-                DT_LEFT,
-            );
-        }
+pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
+    let s = st.with(|v| v.s.clone());
+    let dev = st.with(|v| v.dev.clone());
+    let img = st.with(|v| v.mouse_img.clone());
+    let logs = st.with(|v| v.log.clone());
+    let log_open = st.with(|v| v.log_open);
 
-        let mut y = right.y + chh * 2 + gap * 2;
-        let card = Rect::new(right.x, y, right.w, right.bottom() - y);
-        self.panel(card, 14.0);
-        self.c.text(self.f.h3, "当前配置", card.x + self.px(20.0), card.y + self.px(18.0), self.th.text);
-        y = card.y + self.px(52.0);
-        let customized = self
-            .s
-            .keys
-            .iter()
-            .filter(|k| **k != FN_LEFT && **k != FN_RIGHT)
-            .count();
-        let rows = [
-            ("DPI 档位", format!("{} / 5 档 · 当前第 {} 档", self.s.dpi_count, self.s.dpi_active + 1)),
-            ("灯效", format!("{} · 速度 {}", effect_name(self.s.led_effect), self.s.led_speed)),
-            ("回报率", format!("{} Hz", self.s.rate)),
-            ("去抖 / 静默高度", format!("{} ms / {} mm", self.s.debounce, self.s.lod)),
-            ("自定义按键", format!("{}/6", customized)),
-        ];
-        for (k, v) in rows.iter() {
-            self.c.text(self.f.small, k, card.x + self.px(20.0), y, self.th.text_mute);
-            self.c.text_r(self.f.small, v, card.right() - self.px(20.0), y, self.th.text);
-            y += self.px(30.0);
-        }
-        let tip = Rect::new(card.x + self.px(20.0), y + self.px(14.0), card.w - self.px(40.0), self.px(74.0));
-        self.c.fill_round(tip, self.px(10.0), blend(self.th.card, self.th.bg, 0.55));
-        self.c.text(self.f.tiny, "使用提示", tip.x + self.px(16.0), tip.y + self.px(12.0), self.th.text_dim);
-        self.c.text_clipped(
-            self.f.tiny,
-            "滚轮后方的 DPI 键在已启用档位间循环。",
-            Rect::new(tip.x + self.px(16.0), tip.y + self.px(32.0), tip.w - self.px(32.0), self.px(16.0)),
-            self.th.text_mute,
-            DT_LEFT,
-        );
-        self.c.text_clipped(
-            self.f.tiny,
-            "点右上角「应用到鼠标」写入设备，并保存到本机。",
-            Rect::new(tip.x + self.px(16.0), tip.y + self.px(50.0), tip.w - self.px(32.0), self.px(16.0)),
-            self.th.text_mute,
-            DT_LEFT,
-        );
-        let btn = Rect::new(tip.x, tip.bottom() + self.px(16.0), self.px(112.0), self.px(34.0));
-        let connect_label = if self.link.is_connected() { "重新读取" } else { "连接设备" };
-        if self.button_style(1710, btn, connect_label, false, true) {
-            if self.link.connect() {
-                self.link.refresh();
-                self.toast("设备已连接");
-            } else {
-                self.toast("未找到设备，请检查接收器或数据线");
-            }
-        }
-        let btn2 = Rect::new(btn.right() + self.px(10.0), btn.y, self.px(112.0), self.px(34.0));
-        if self.button_style(1711, btn2, "恢复出厂", false, true) {
-            self.confirm_reset = true;
-        }
-    }
+    column()
+        .modifier(Modifier::new().fill_max_size())
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .children(move || {
+            let dev = dev.clone();
+            let img = img.clone();
+            let logs = logs.clone();
+            row()
+                .modifier(Modifier::new().fill_max_width())
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .children(move || {
+                    let img = img.clone();
+                    let dev = dev.clone();
+                    let logs = logs.clone();
+                    card()
+                        .variant(CardVariant::Filled)
+                        .modifier(Modifier::new().width(Dp(280.0)))
+                        .content(move || {
+                            let img = img.clone();
+                            column()
+                                .modifier(Modifier::new().fill_max_width().padding_all(Dp(16.0)))
+                                .main_axis_alignment(MainAxisAlignment::Center)
+                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                .children(move || {
+                                    let img = img.clone();
+                                    if let Some(im) = img.clone() {
+                                        image()
+                                            .painter(im)
+                                            .modifier(Modifier::new().width(Dp(140.0)).height(Dp(259.0)));
+                                    }
+                                    text("AZZOR AZ50 无线游戏鼠标".to_string()).size(Dp(14.0));
+                                });
+                        });
+                    spacer().modifier(Modifier::new().width(Dp(16.0)));
+                    column()
+                        .modifier(Modifier::new().weight(1.0))
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .children(move || {
+                            let dev = dev.clone();
+                            let logs = logs.clone();
+                            let battery = if dev.connected {
+                                format!("{}%", dev.battery)
+                            } else {
+                                "—".to_string()
+                            };
+                            let power = if !dev.connected {
+                                "未读取".to_string()
+                            } else if dev.charging {
+                                "充电中".to_string()
+                            } else {
+                                "电池供电".to_string()
+                            };
+                            let connection = if dev.connected {
+                                let channel = if dev.wired { "USB 有线" } else { "2.4G 无线" };
+                                if dev.online {
+                                    channel.to_string()
+                                } else {
+                                    format!("{} · 离线", channel)
+                                }
+                            } else {
+                                "—".to_string()
+                            };
+                            let polling = if dev.connected {
+                                format!("轮询 {} Hz", s.rate)
+                            } else {
+                                "—".to_string()
+                            };
+                            let firmware = if dev.connected {
+                                format!("v{}.{}", dev.fw >> 8, dev.fw & 0xFF)
+                            } else {
+                                "—".to_string()
+                            };
+                            let dpi_now = s.dpi[s.dpi_active.min(4) as usize];
+                            let st2 = st;
+                            let rt2 = rt;
+                            let dev2_connected = dev.connected;
+                            row()
+                                .modifier(Modifier::new().fill_max_width())
+                                .children(move || {
+                                    stat_card("电量".into(), battery.clone(), power.clone());
+                                    spacer().modifier(Modifier::new().width(Dp(12.0)));
+                                    stat_card("连接".into(), connection.clone(), polling.clone());
+                                });
+                            spacer().modifier(Modifier::new().height(Dp(12.0)));
+                            row()
+                                .modifier(Modifier::new().fill_max_width())
+                                .children(move || {
+                                    stat_card(
+                                        "固件".into(),
+                                        firmware.clone(),
+                                        "AZ50 / 传感器 0x3311".into(),
+                                    );
+                                    spacer().modifier(Modifier::new().width(Dp(12.0)));
+                                    stat_card(
+                                        "当前 DPI".into(),
+                                        format!("{}", dpi_now),
+                                        format!("档位 {} / {}", s.dpi_active + 1, s.dpi_count),
+                                    );
+                                });
+                            spacer().modifier(Modifier::new().height(Dp(12.0)));
+                            section()
+                                .title("当前配置")
+                                .subtitle("修改后点击右上角「应用到鼠标」写入设备并保存")
+                                .child(move || {
+                                    let customized = s
+                                        .keys
+                                        .iter()
+                                        .filter(|k| **k != FN_LEFT && **k != FN_RIGHT)
+                                        .count();
+                                    kv_row()
+                                        .label("DPI 档位")
+                                        .value(format!(
+                                            "{} / 5 档 · 当前第 {} 档",
+                                            s.dpi_count,
+                                            s.dpi_active + 1
+                                        ));
+                                    kv_row().label("灯效").value(format!(
+                                        "{} · 速度 {}",
+                                        effect_name(s.led_effect),
+                                        s.led_speed
+                                    ));
+                                    kv_row().label("回报率").value(format!("{} Hz", s.rate));
+                                    kv_row()
+                                        .label("去抖 / 静默高度")
+                                        .value(format!("{} ms / {} mm", s.debounce, s.lod));
+                                    kv_row()
+                                        .label("自定义按键")
+                                        .value(format!("{}/6", customized));
+                                    spacer().modifier(Modifier::new().height(Dp(10.0)));
+                                    row()
+                                        .modifier(Modifier::new().fill_max_width())
+                                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                                        .children(move || {
+                                            button()
+                                                .filled()
+                                                .on_click(move || connect(st2, rt2))
+                                                .child(move || {
+                                                    let label = if dev2_connected {
+                                                        "重新读取"
+                                                    } else {
+                                                        "连接设备"
+                                                    };
+                                                    text(label.to_string()).size(Dp(14.0));
+                                                });
+                                            spacer().modifier(Modifier::new().width(Dp(10.0)));
+                                            button()
+                                                .outlined()
+                                                .on_click(move || {
+                                                    st2.with_mut(|v| v.confirm_reset = true)
+                                                })
+                                                .child(|| text("恢复出厂".to_string()).size(Dp(14.0)));
+                                            spacer().modifier(Modifier::new().width(Dp(10.0)));
+                                            button()
+                                                .text()
+                                                .on_click(move || {
+                                                    st2.with_mut(|v| v.log_open = !v.log_open)
+                                                })
+                                                .child(|| text("通信日志".to_string()).size(Dp(14.0)));
+                                        });
+                                });
+                            if log_open {
+                                spacer().modifier(Modifier::new().height(Dp(12.0)));
+                                card()
+                                    .variant(CardVariant::Outlined)
+                                    .modifier(Modifier::new().fill_max_width())
+                                    .content(move || {
+                                        let logs = logs.clone();
+                                        column()
+                                            .modifier(Modifier::new().fill_max_width().padding_all(Dp(14.0)))
+                                            .cross_axis_alignment(CrossAxisAlignment::Start)
+                                            .children(move || {
+                                                let logs = logs.clone();
+                                                if logs.is_empty() {
+                                                    text("暂无通信记录".to_string()).size(Dp(12.0));
+                                                }
+                                                for line in logs.iter().rev().take(10) {
+                                                    text(line.clone()).size(Dp(12.0));
+                                                }
+                                            });
+                                    });
+                            }
+                        });
+                });
+        });
 }

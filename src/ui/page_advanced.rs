@@ -1,193 +1,271 @@
-//! Advanced page: polling rate, sensor, algorithm toggles and device info.
+//! Advanced page: polling rate, debounce, LOD, algorithm switches, device info.
 
-use super::*;
-use crate::device::Transport;
+use tessera_components::alignment::CrossAxisAlignment;
+use tessera_components::column::column;
+use tessera_components::md3::button::button;
+use tessera_components::md3::chip::chip;
+use tessera_components::md3::scrollable::ScrollableController;
+use tessera_components::md3::slider::{slider, SliderSize};
+use tessera_components::md3::switch::switch;
+use tessera_components::md3::text::text;
+use tessera_components::row::row;
+use tessera_components::spacer::spacer;
+use tessera_components::md3::modifier::ModifierExt as _;
+use tessera_foundation::modifier::ModifierExt as _;
+use tessera_ui::{Dp, Modifier, State, remember};
 
-/// Polling-rate choices offered in the UI.
-const RATES: [u16; 4] = [125, 250, 500, 1000];
+use super::state::*;
+use super::widgets::{kv_row, section};
+use crate::model::*;
 
-/// Algorithm toggles: (label, description, base widget id, getter/setter index).
-const ALGORITHMS: [(&str, &str); 4] = [
-    ("涟漪控制", "抑制高速移动抖动"),
-    ("直线修正", "自动修正水平垂直"),
-    ("运动同步", "传感器与回报率同步"),
-    ("省电模式", "降低功耗的轮询策略"),
-];
+const SLEEP_CHOICES: [u8; 5] = [1, 3, 5, 10, 20];
 
-impl App {
-    pub(crate) fn page_advanced(&mut self, r: Rect) {
-        let pad = self.px(PAGE_PAD);
-        let gap = self.px(COL_GAP);
-        let cw = (r.w - pad * 2 - gap) / 2;
-        let ch = (r.h - pad * 2 - gap) / 2;
-        for i in 0..4i32 {
-            let card = Rect::new(
-                r.x + pad + (i % 2) * (cw + gap),
-                r.y + pad + (i / 2) * (ch + gap),
-                cw,
-                ch,
-            );
-            self.panel(card, CARD_RADIUS);
-            match i {
-                0 => self.card_polling(card),
-                1 => self.card_sensor(card),
-                2 => self.card_behavior(card),
-                _ => self.card_about(card),
-            }
-        }
-    }
+fn switch_row(
+    st: State<UiState>,
+    index: usize,
+    name: &'static str,
+    desc: &'static str,
+    on: bool,
+) {
+    row()
+        .modifier(Modifier::new().fill_max_width().padding_symmetric(Dp(0.0), Dp(6.0)))
+        .cross_axis_alignment(CrossAxisAlignment::Center)
+        .children(move || {
+            column()
+                .modifier(Modifier::new().weight(1.0))
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .children(move || {
+                    text(name.to_string()).size(Dp(14.0));
+                    text(desc.to_string()).size(Dp(12.0));
+                });
+            switch(on).on_toggle(move |v| {
+                st.with_mut(|u| match index {
+                    0 => u.s.ripple = v,
+                    1 => u.s.angle_snap = v,
+                    2 => u.s.motion_sync = v,
+                    3 => u.s.efficiency = v,
+                    4 => u.s.light_off_move = v,
+                    _ => u.s.wakeup = v,
+                });
+            });
+        });
+}
 
-    fn card_polling(&mut self, card: Rect) {
-        self.c.text(self.f.h3, "回报率", card.x + self.px(22.0), card.y + self.px(18.0), self.th.text);
-        self.c.text(
-            self.f.tiny,
-            "USB 轮询频率，越高越跟手，也越耗电",
-            card.x + self.px(22.0),
-            card.y + self.px(44.0),
-            self.th.text_mute,
-        );
-        let bw = (card.w - self.px(44.0) - self.px(12.0)) / 2;
-        for (i, o) in RATES.iter().enumerate() {
-            let x = card.x + self.px(22.0) + (i as i32 % 2) * (bw + self.px(12.0));
-            let y = card.y + self.px(76.0) + (i as i32 / 2) * self.px(52.0);
-            if self.chip(1300 + i as u32, Rect::new(x, y, bw, self.px(40.0)), &format!("{} Hz", o), self.s.rate == *o) {
-                self.s.rate = *o;
-                if self.link.is_connected() {
-                    self.link.set_rate(*o);
-                    self.toast(&format!("回报率设为 {} Hz", o));
-                }
-            }
-        }
-        let n = card.bottom() - self.px(64.0);
-        self.c.fill_round(
-            Rect::new(card.x + self.px(22.0), n, card.w - self.px(44.0), self.px(44.0)),
-            self.px(10.0),
-            blend(self.th.card, self.th.bg, 0.55),
-        );
-        // Polling interval in hundredths of a millisecond, formatted without
-        // float formatting (keeps 128-bit soft-float helpers out of the binary).
-        let rate = self.s.rate.max(125) as u32;
-        let interval_x100 = (100_000 + rate / 2) / rate;
-        self.c.text(
-            self.f.tiny,
-            &format!(
-                "当前回报间隔 {}.{:02} ms · 无线模式下高回报率更耗电",
-                interval_x100 / 100,
-                interval_x100 % 100
-            ),
-            card.x + self.px(34.0),
-            n + self.px(14.0),
-            self.th.text_mute,
-        );
-    }
+pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
+    let s = st.with(|v| v.s.clone());
+    let dev = st.with(|v| v.dev.clone());
+    let log_open = st.with(|v| v.log_open);
+    let logs = st.with(|v| v.log.clone());
 
-    fn card_sensor(&mut self, card: Rect) {
-        self.c.text(self.f.h3, "传感器", card.x + self.px(22.0), card.y + self.px(18.0), self.th.text);
-        self.c.text(
-            self.f.tiny,
-            "按键去抖与静默高度（LOD）",
-            card.x + self.px(22.0),
-            card.y + self.px(44.0),
-            self.th.text_mute,
-        );
-        let mut y = card.y + self.px(82.0);
-        self.label_row(
-            "去抖时间",
-            &format!("{} ms", self.s.debounce),
-            Rect::new(card.x + self.px(22.0), y, card.w - self.px(44.0), self.px(18.0)),
-        );
-        let (v, ch) = self.slider(
-            1350,
-            Rect::new(card.x + self.px(22.0), y + self.px(24.0), card.w - self.px(44.0), self.px(18.0)),
-            self.s.debounce as f32,
-            4.0,
-            20.0,
-            2.0,
-        );
-        if ch {
-            self.s.debounce = v as u8;
-        }
-        y += self.px(76.0);
-        self.c.text(self.f.small, "静默高度 (LOD)", card.x + self.px(22.0), y, self.th.text_dim);
-        self.c.text(
-            self.f.tiny,
-            "抬起鼠标后停止追踪的高度",
-            card.x + self.px(22.0),
-            y + self.px(20.0),
-            self.th.text_mute,
-        );
-        for i in 0..2 {
-            let b = Rect::new(card.x + self.px(22.0) + i * self.px(82.0), y + self.px(44.0), self.px(74.0), self.px(34.0));
-            if self.chip(1360 + i as u32, b, &format!("{} mm", i + 1), self.s.lod as i32 == i + 1) {
-                self.s.lod = i as u8 + 1;
-            }
-        }
-    }
-
-    fn card_behavior(&mut self, card: Rect) {
-        self.c.text(self.f.h3, "算法与省电", card.x + self.px(22.0), card.y + self.px(18.0), self.th.text);
-        let mut y = card.y + self.px(52.0);
-        let vals = [self.s.ripple, self.s.angle_snap, self.s.motion_sync, self.s.efficiency];
-        for (i, (name, desc)) in ALGORITHMS.iter().enumerate() {
-            self.c.text(self.f.body, name, card.x + self.px(22.0), y, self.th.text);
-            self.c.text(self.f.tiny, desc, card.x + self.px(22.0), y + self.px(20.0), self.th.text_mute);
-            let t = Rect::new(card.right() - self.px(74.0), y + self.px(4.0), self.px(44.0), self.px(22.0));
-            if self.toggle(1400 + i as u32, t, vals[i]) {
-                match i {
-                    0 => self.s.ripple = !self.s.ripple,
-                    1 => self.s.angle_snap = !self.s.angle_snap,
-                    2 => self.s.motion_sync = !self.s.motion_sync,
-                    _ => self.s.efficiency = !self.s.efficiency,
-                }
-            }
-            y += self.px(50.0);
-        }
-    }
-
-    fn card_about(&mut self, card: Rect) {
-        self.c.text(self.f.h3, "设备与固件", card.x + self.px(22.0), card.y + self.px(18.0), self.th.text);
-        let mut y = card.y + self.px(54.0);
-        let info = self.link.info.clone();
-        let pid = if self.link.wired { PID_WIRED } else { PID_WIRELESS };
-        let firmware = info
-            .as_ref()
-            .map(|i| format!("v{}.{}", i.fw >> 8, i.fw & 0xFF))
-            .unwrap_or_else(|| "—".into());
-        let identify = info
-            .as_ref()
-            .map(|i| String::from_utf8_lossy(&i.identify).trim_end_matches('\0').to_string())
-            .unwrap_or_else(|| "—".into());
-        let transport = match self.link.dev.as_ref().map(|d| d.transport) {
-            Some(Transport::Feature) => "Feature Report",
-            Some(Transport::Interrupt) => "Interrupt Pipe",
-            None => "—",
-        };
-        let rows = [
-            ("设备", "AZZOR AZ50 无线鼠标".to_string()),
-            ("VID / PID", format!("088D / {:04X}", pid)),
-            ("固件", firmware),
-            ("标识", identify),
-            ("通道", transport.to_string()),
-        ];
-        for (k, v) in rows.iter() {
-            self.c.text(self.f.small, k, card.x + self.px(22.0), y, self.th.text_mute);
-            self.c.text_r(self.f.small, v, card.right() - self.px(22.0), y, self.th.text);
-            y += self.px(28.0);
-        }
-        let b = Rect::new(card.x + self.px(22.0), card.bottom() - self.px(52.0), card.w - self.px(44.0), self.px(34.0));
-        if self.button_style(1500, b, "查看通信日志", false, true) {
-            self.log_open = !self.log_open;
-        }
-        if self.log_open {
-            let lr = Rect::new(card.x + self.px(12.0), card.y + self.px(56.0), card.w - self.px(24.0), card.h - self.px(120.0));
-            self.c.fill_round(lr, self.px(8.0), rgb(8, 10, 13));
-            let old = self.c.clip_to(lr);
-            let mut yy = lr.y + self.px(6.0);
-            for line in self.link.log.iter().rev().take(12) {
-                self.c.text(self.f.tiny, line, lr.x + self.px(8.0), yy, self.th.text_mute);
-                yy += self.px(14.0);
-            }
-            self.c.restore_clip(old);
-        }
-    }
+    column()
+        .modifier(Modifier::new().fill_max_size())
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .children(move || {
+            let dev = dev.clone();
+            let logs = logs.clone();
+            let scroll = remember(ScrollableController::new);
+            column()
+                .modifier(Modifier::new().fill_max_width().weight(1.0).vertical_scroll(scroll))
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .children(move || {
+                    let dev = dev.clone();
+                    let logs = logs.clone();
+                    row()
+                        .modifier(Modifier::new().fill_max_width())
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .children(move || {
+                            let dev = dev.clone();
+                            let logs = logs.clone();
+                            // ---- left column -------------------------------------
+                            column()
+                                .modifier(Modifier::new().weight(1.0))
+                                .cross_axis_alignment(CrossAxisAlignment::Start)
+                                .children(move || {
+                                    section()
+                                        .title("回报率")
+                                        .subtitle("USB 轮询频率，越高越跟手，也越耗电")
+                                        .child(move || {
+                                            row()
+                                                .modifier(Modifier::new().fill_max_width())
+                                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                                .children(move || {
+                                                    for r in RATES {
+                                                        let st1 = st;
+                                                        let rt1 = rt;
+                                                        chip()
+                                                            .filter(format!("{} Hz", r))
+                                                            .selected(s.rate == r)
+                                                            .on_click(move || set_rate_now(st1, rt1, r));
+                                                    }
+                                                });
+                                            spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                            let rate = s.rate.max(125) as u32;
+                                            let interval_x100 = (100_000 + rate / 2) / rate;
+                                            text(format!(
+                                                "当前回报间隔 {}.{:02} ms · 无线模式下高回报率更耗电",
+                                                interval_x100 / 100,
+                                                interval_x100 % 100
+                                            ))
+                                            .size(Dp(12.0));
+                                        });
+                                    spacer().modifier(Modifier::new().height(Dp(14.0)));
+                                    section()
+                                        .title("传感器")
+                                        .subtitle("按键去抖与静默高度（LOD）")
+                                        .child(move || {
+                                            row()
+                                                .modifier(Modifier::new().fill_max_width())
+                                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                                .children(move || {
+                                                    text("去抖时间".to_string()).size(Dp(14.0));
+                                                    spacer().modifier(Modifier::new().width(Dp(14.0)));
+                                                    let st2 = st;
+                                                    slider((s.debounce.clamp(4, 20) as f32 - 4.0) / 16.0)
+                                                        .size(SliderSize::Medium)
+                                                        .steps(9)
+                                                        .modifier(Modifier::new().weight(1.0))
+                                                        .on_change(move |x| {
+                                                            let v = 4
+                                                                + ((x.clamp(0.0, 1.0) * 16.0) / 2.0)
+                                                                    .round()
+                                                                    as u8
+                                                                    * 2;
+                                                            st2.with_mut(|u| {
+                                                                u.s.debounce = v.min(20)
+                                                            });
+                                                        });
+                                                    spacer().modifier(Modifier::new().width(Dp(12.0)));
+                                                    text(format!("{} ms", s.debounce)).size(Dp(14.0));
+                                                });
+                                            spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                            row()
+                                                .modifier(Modifier::new().fill_max_width())
+                                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                                .children(move || {
+                                                    text("静默高度".to_string()).size(Dp(14.0));
+                                                    text("  抬起鼠标后停止追踪的高度".to_string())
+                                                        .size(Dp(12.0));
+                                                    spacer().modifier(Modifier::new().weight(1.0));
+                                                    for l in 1u8..=2 {
+                                                        let st3 = st;
+                                                        chip()
+                                                            .filter(format!("{} mm", l))
+                                                            .selected(s.lod == l)
+                                                            .on_click(move || {
+                                                                st3.with_mut(|u| u.s.lod = l)
+                                                            });
+                                                    }
+                                                });
+                                        });
+                                    spacer().modifier(Modifier::new().height(Dp(14.0)));
+                                    section()
+                                        .title("电源与唤醒")
+                                        .subtitle("休眠定时、关灯与唤醒方式")
+                                        .child(move || {
+                                            row()
+                                                .modifier(Modifier::new().fill_max_width())
+                                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                                .children(move || {
+                                                    text("休眠时间".to_string()).size(Dp(14.0));
+                                                    spacer().modifier(Modifier::new().width(Dp(14.0)));
+                                                    for m in SLEEP_CHOICES {
+                                                        let st4 = st;
+                                                        chip()
+                                                            .filter(format!("{} 分", m))
+                                                            .selected(s.sleep_min == m)
+                                                            .on_click(move || {
+                                                                st4.with_mut(|u| u.s.sleep_min = m)
+                                                            });
+                                                    }
+                                                });
+                                            spacer().modifier(Modifier::new().height(Dp(4.0)));
+                                            switch_row(
+                                                st,
+                                                4,
+                                                "移动时关闭灯光",
+                                                "检测到移动时暂时熄灭灯效，省电",
+                                                s.light_off_move,
+                                            );
+                                            switch_row(
+                                                st,
+                                                5,
+                                                "移动唤醒",
+                                                "休眠后移动鼠标自动唤醒",
+                                                s.wakeup,
+                                            );
+                                        });
+                                });
+                            spacer().modifier(Modifier::new().width(Dp(14.0)));
+                            // ---- right column ------------------------------------
+                            column()
+                                .modifier(Modifier::new().weight(1.0))
+                                .cross_axis_alignment(CrossAxisAlignment::Start)
+                                .children(move || {
+                                    let dev = dev.clone();
+                                    let logs = logs.clone();
+                                    section()
+                                        .title("算法与省电")
+                                        .subtitle("传感器算法开关")
+                                        .child(move || {
+                                            switch_row(st, 0, "涟漪控制", "抑制高速移动抖动", s.ripple);
+                                            switch_row(st, 1, "直线修正", "自动修正水平垂直", s.angle_snap);
+                                            switch_row(st, 2, "运动同步", "传感器与回报率同步", s.motion_sync);
+                                            switch_row(st, 3, "省电模式", "降低功耗的轮询策略", s.efficiency);
+                                        });
+                                    spacer().modifier(Modifier::new().height(Dp(14.0)));
+                                    section()
+                                        .title("设备与固件")
+                                        .subtitle("来自设备信息报告 (0x30)")
+                                        .child(move || {
+                                            let dev = dev.clone();
+                                            let logs = logs.clone();
+                                            let pid = if dev.wired { PID_WIRED } else { PID_WIRELESS };
+                                            let firmware = if dev.connected {
+                                                format!("v{}.{}", dev.fw >> 8, dev.fw & 0xFF)
+                                            } else {
+                                                "—".to_string()
+                                            };
+                                            let identify = if dev.identify.is_empty() {
+                                                "—".to_string()
+                                            } else {
+                                                dev.identify.clone()
+                                            };
+                                            let transport = if dev.transport.is_empty() {
+                                                "—".to_string()
+                                            } else {
+                                                dev.transport.clone()
+                                            };
+                                            kv_row().label("设备").value("AZZOR AZ50 无线鼠标");
+                                            kv_row().label("VID / PID").value(format!("088D / {:04X}", pid));
+                                            kv_row().label("固件").value(firmware);
+                                            kv_row().label("标识").value(identify);
+                                            kv_row().label("通道").value(transport);
+                                            spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                            let st5 = st;
+                                            button()
+                                                .tonal()
+                                                .on_click(move || {
+                                                    st5.with_mut(|u| u.log_open = !u.log_open)
+                                                })
+                                                .child(move || {
+                                                    text(
+                                                        if log_open { "收起通信日志" } else { "查看通信日志" }
+                                                            .to_string(),
+                                                    )
+                                                    .size(Dp(14.0));
+                                                });
+                                            if log_open {
+                                                spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                                if logs.is_empty() {
+                                                    text("暂无通信记录".to_string()).size(Dp(12.0));
+                                                }
+                                                for line in logs.iter().rev().take(10) {
+                                                    text(line.clone()).size(Dp(12.0));
+                                                }
+                                            }
+                                        });
+                                });
+                        });
+                });
+        });
 }

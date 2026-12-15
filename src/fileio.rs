@@ -1,10 +1,14 @@
 //! Small Win32 file helpers (UTF-8 text files under %APPDATA%).
 
+#[cfg(windows)]
 use crate::sys::*;
+#[cfg(windows)]
 use core::ffi::c_void;
 
+#[cfg(windows)]
 const MAX_PATH_CHARS: usize = 512;
 
+#[cfg(windows)]
 /// Returns `%APPDATA%\<app>` (falls back to `.\<app>` if the variable is unset).
 pub fn app_data_dir(app: &str) -> String {
     unsafe {
@@ -19,6 +23,7 @@ pub fn app_data_dir(app: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 /// Creates `path` if it does not exist yet.
 pub fn ensure_dir(path: &str) {
     unsafe {
@@ -28,6 +33,7 @@ pub fn ensure_dir(path: &str) {
     }
 }
 
+#[cfg(windows)]
 /// Overwrites `path` with UTF-8 `data`.
 pub fn write_text(path: &str, data: &str) -> bool {
     unsafe {
@@ -57,6 +63,7 @@ pub fn write_text(path: &str, data: &str) -> bool {
     }
 }
 
+#[cfg(windows)]
 /// Reads a whole UTF-8 text file, or `None` when it cannot be opened.
 pub fn read_text(path: &str) -> Option<String> {
     unsafe {
@@ -88,3 +95,30 @@ pub fn read_text(path: &str) -> Option<String> {
         Some(String::from_utf8_lossy(&out).into_owned())
     }
 }
+// ---------------------------------------------------------------------------
+// Non-Windows fallback: lets the headless preview / self-test build run on a
+// Linux workstation. The shipping target is always Windows.
+// ---------------------------------------------------------------------------
+
+#[cfg(not(windows))]
+pub mod fallback {
+    pub fn app_data_dir(app: &str) -> String {
+        let base = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{}/.local/share/{}", base, app)
+    }
+
+    pub fn ensure_dir(path: &str) {
+        let _ = std::fs::create_dir_all(path);
+    }
+
+    pub fn write_text(path: &str, data: &str) -> bool {
+        std::fs::write(path, data).is_ok()
+    }
+
+    pub fn read_text(path: &str) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+}
+
+#[cfg(not(windows))]
+pub use fallback::{app_data_dir, ensure_dir, read_text, write_text};

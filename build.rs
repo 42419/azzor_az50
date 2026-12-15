@@ -21,7 +21,10 @@ fn main() {
 
     match built {
         Some(path) => println!("cargo:rustc-link-arg={}", path.display()),
-        None => println!("cargo:warning=resource step skipped; icon and version info will be missing"),
+        None if target.contains("windows") => {
+            println!("cargo:warning=resource step skipped; icon and version info will be missing")
+        }
+        None => {}
     }
 }
 

@@ -2,7 +2,6 @@
 
 use crate::fileio;
 use crate::ini::{parse_u16_list, Ini};
-use crate::sys::*;
 
 pub const VID: u16 = 0x088D;
 pub const PID_WIRED: u16 = 0x052E;
@@ -12,10 +11,26 @@ pub const IDENTIFY: [u8; 4] = [0x4D, 0x31, 0x35, 0x36]; // "M156"
 pub const DPI_MIN: u16 = 100;
 pub const DPI_MAX: u16 = 26000;
 
-/// Key-function id for "left click" (the default of button 1).
-pub const FN_LEFT: u32 = 0x01110000;
-/// Key-function id for "right click" (the default of button 2).
-pub const FN_RIGHT: u32 = 0x01130000;
+// Key functions use the stock driver's native encoding:
+// `type << 24 | code` (see CDevSprime::keyinfo_to_hardware_code).  The
+// 24-bit hardware matrix value sent to the mouse is produced by
+// `key_hw_value` below, transcribed table-for-table from the original
+// binary.
+
+/// Key-function id for "left click".
+pub const FN_LEFT: u32 = 0x0100_0011;
+/// Key-function id for "right click".
+pub const FN_RIGHT: u32 = 0x0100_0013;
+pub const FN_MIDDLE: u32 = 0x0100_0012;
+pub const FN_FORWARD: u32 = 0x0100_0014;
+pub const FN_BACKWARD: u32 = 0x0100_0015;
+pub const FN_SCROLL_UP: u32 = 0x0100_0019;
+pub const FN_SCROLL_DOWN: u32 = 0x0100_001A;
+pub const FN_DPI_CYCLE: u32 = 0x0800_00AA;
+pub const FN_DPI_UP: u32 = 0x0800_00AB;
+pub const FN_DPI_DOWN: u32 = 0x0800_00AC;
+/// Stock firmware's "disabled" key code.
+pub const FN_DISABLE: u32 = 0x0800_00A2;
 
 const APP_NAME: &str = "AZZOR";
 const SETTINGS_FILE: &str = "settings.ini";
@@ -38,43 +53,44 @@ pub const G_DISABLE: u8 = 5;
 pub static FN_TABLE: &[KeyFn] = &[
     KeyFn { id: FN_LEFT, group: G_MOUSE, name: "左键", en: "Left click" },
     KeyFn { id: FN_RIGHT, group: G_MOUSE, name: "右键", en: "Right click" },
-    KeyFn { id: 0x01120000, group: G_MOUSE, name: "中键", en: "Middle click" },
-    KeyFn { id: 0x01140005, group: G_MOUSE, name: "后退", en: "Back" },
-    KeyFn { id: 0x01150004, group: G_MOUSE, name: "前进", en: "Forward" },
-    KeyFn { id: 0x01160000, group: G_MOUSE, name: "双击", en: "Double click" },
-    KeyFn { id: 0x01180000, group: G_MOUSE, name: "向上滚动", en: "Scroll up" },
-    KeyFn { id: 0x01190000, group: G_MOUSE, name: "向下滚动", en: "Scroll down" },
-    KeyFn { id: 0x08AA0000, group: G_DPI, name: "DPI 循环切换", en: "DPI cycle" },
-    KeyFn { id: 0x08AB0000, group: G_DPI, name: "DPI 增加", en: "DPI up" },
-    KeyFn { id: 0x08AC0000, group: G_DPI, name: "DPI 降低", en: "DPI down" },
-    KeyFn { id: 0x04210000, group: G_MEDIA, name: "媒体播放器", en: "Media player" },
-    KeyFn { id: 0x04220000, group: G_MEDIA, name: "播放 / 暂停", en: "Play / Pause" },
-    KeyFn { id: 0x04230000, group: G_MEDIA, name: "停止", en: "Stop" },
-    KeyFn { id: 0x04240000, group: G_MEDIA, name: "上一曲", en: "Previous track" },
-    KeyFn { id: 0x04250000, group: G_MEDIA, name: "下一曲", en: "Next track" },
-    KeyFn { id: 0x04260000, group: G_MEDIA, name: "音量 +", en: "Volume up" },
-    KeyFn { id: 0x04270000, group: G_MEDIA, name: "音量 −", en: "Volume down" },
-    KeyFn { id: 0x04280000, group: G_MEDIA, name: "静音", en: "Mute" },
-    KeyFn { id: 0x04290000, group: G_MEDIA, name: "主页", en: "Browser home" },
-    KeyFn { id: 0x042A0000, group: G_MEDIA, name: "资源管理器", en: "Explorer" },
-    KeyFn { id: 0x042B0000, group: G_MEDIA, name: "计算器", en: "Calculator" },
-    KeyFn { id: 0x042C0000, group: G_MEDIA, name: "任务视图", en: "Task view" },
-    KeyFn { id: 0x042D0000, group: G_MEDIA, name: "邮件", en: "Mail" },
-    KeyFn { id: 0x042E0000, group: G_MEDIA, name: "收藏夹", en: "Favorites" },
-    KeyFn { id: 0x042F0000, group: G_MEDIA, name: "亮度 +", en: "Brightness up" },
-    KeyFn { id: 0x04300000, group: G_MEDIA, name: "亮度 −", en: "Brightness down" },
-    KeyFn { id: 0x06430000, group: G_ADV, name: "关闭窗口", en: "Close window" },
-    KeyFn { id: 0x06440000, group: G_ADV, name: "锁定电脑", en: "Lock PC" },
-    KeyFn { id: 0x06450000, group: G_ADV, name: "运行程序", en: "Run" },
-    KeyFn { id: 0x06460000, group: G_ADV, name: "放大", en: "Zoom in" },
-    KeyFn { id: 0x06470000, group: G_ADV, name: "缩小", en: "Zoom out" },
-    KeyFn { id: 0x06480000, group: G_ADV, name: "显示桌面", en: "Show desktop" },
-    KeyFn { id: 0x06490000, group: G_ADV, name: "切换窗口", en: "Alt+Tab" },
-    KeyFn { id: 0x064A0000, group: G_ADV, name: "撤销", en: "Undo" },
-    KeyFn { id: 0x064B0000, group: G_ADV, name: "保存", en: "Save" },
-    KeyFn { id: 0x064D0000, group: G_ADV, name: "锁定窗口", en: "Lock window" },
-    KeyFn { id: 0x064E0000, group: G_ADV, name: "全部锁定", en: "Lock all" },
-    KeyFn { id: 0x08A20000, group: G_DISABLE, name: "禁用", en: "Disabled" },
+    KeyFn { id: FN_MIDDLE, group: G_MOUSE, name: "中键", en: "Middle click" },
+    KeyFn { id: FN_BACKWARD, group: G_MOUSE, name: "后退", en: "Back" },
+    KeyFn { id: FN_FORWARD, group: G_MOUSE, name: "前进", en: "Forward" },
+    KeyFn { id: FN_SCROLL_UP, group: G_MOUSE, name: "向上滚动", en: "Scroll up" },
+    KeyFn { id: FN_SCROLL_DOWN, group: G_MOUSE, name: "向下滚动", en: "Scroll down" },
+    KeyFn { id: FN_DPI_CYCLE, group: G_DPI, name: "DPI 循环切换", en: "DPI cycle" },
+    KeyFn { id: FN_DPI_UP, group: G_DPI, name: "DPI 增加", en: "DPI up" },
+    KeyFn { id: FN_DPI_DOWN, group: G_DPI, name: "DPI 降低", en: "DPI down" },
+    KeyFn { id: 0x0400_0021, group: G_MEDIA, name: "媒体播放器", en: "Media player" },
+    KeyFn { id: 0x0400_0022, group: G_MEDIA, name: "播放 / 暂停", en: "Play / Pause" },
+    KeyFn { id: 0x0400_0023, group: G_MEDIA, name: "停止", en: "Stop" },
+    KeyFn { id: 0x0400_0024, group: G_MEDIA, name: "上一曲", en: "Previous track" },
+    KeyFn { id: 0x0400_0025, group: G_MEDIA, name: "下一曲", en: "Next track" },
+    KeyFn { id: 0x0400_0026, group: G_MEDIA, name: "音量 +", en: "Volume up" },
+    KeyFn { id: 0x0400_0027, group: G_MEDIA, name: "音量 −", en: "Volume down" },
+    KeyFn { id: 0x0400_0028, group: G_MEDIA, name: "静音", en: "Mute" },
+    KeyFn { id: 0x0400_0029, group: G_MEDIA, name: "亮度 +", en: "Brightness up" },
+    KeyFn { id: 0x0400_002A, group: G_MEDIA, name: "亮度 −", en: "Brightness down" },
+    KeyFn { id: 0x0400_0030, group: G_MEDIA, name: "邮件", en: "Mail" },
+    KeyFn { id: 0x0400_0031, group: G_MEDIA, name: "计算器", en: "Calculator" },
+    KeyFn { id: 0x0400_0032, group: G_MEDIA, name: "资源管理器", en: "Explorer" },
+    KeyFn { id: 0x0400_0033, group: G_MEDIA, name: "搜索", en: "Search" },
+    KeyFn { id: 0x0400_0034, group: G_MEDIA, name: "浏览器主页", en: "Browser home" },
+    KeyFn { id: 0x0400_0035, group: G_MEDIA, name: "浏览器后退", en: "Browser back" },
+    KeyFn { id: 0x0400_0036, group: G_MEDIA, name: "浏览器前进", en: "Browser forward" },
+    KeyFn { id: 0x0400_0037, group: G_MEDIA, name: "浏览器停止", en: "Browser stop" },
+    KeyFn { id: 0x0400_0038, group: G_MEDIA, name: "刷新", en: "Refresh" },
+    KeyFn { id: 0x0400_0039, group: G_MEDIA, name: "收藏夹", en: "Favorites" },
+    KeyFn { id: 0x0600_0043, group: G_ADV, name: "撤销", en: "Undo" },
+    KeyFn { id: 0x0600_0048, group: G_ADV, name: "保存", en: "Save" },
+    KeyFn { id: 0x0600_0051, group: G_ADV, name: "关闭窗口", en: "Close window" },
+    KeyFn { id: 0x0600_0052, group: G_ADV, name: "锁定电脑", en: "Lock PC" },
+    KeyFn { id: 0x0600_0054, group: G_ADV, name: "运行程序", en: "Run" },
+    KeyFn { id: 0x0600_0055, group: G_ADV, name: "显示桌面", en: "Show desktop" },
+    KeyFn { id: 0x0600_0056, group: G_ADV, name: "放大", en: "Zoom in" },
+    KeyFn { id: 0x0600_0057, group: G_ADV, name: "缩小", en: "Zoom out" },
+    KeyFn { id: 0x0600_005A, group: G_ADV, name: "切换窗口", en: "Alt+Tab" },
+    KeyFn { id: FN_DISABLE, group: G_DISABLE, name: "禁用", en: "Disabled" },
 ];
 
 pub fn group_name(g: u8) -> &'static str {
@@ -92,18 +108,104 @@ pub fn fn_of(id: u32) -> Option<&'static KeyFn> {
     FN_TABLE.iter().find(|f| f.id == id)
 }
 
-/// Key-function id that binds a mouse button to macro `id` (type byte 0x05).
+/// Key-function id that binds a mouse button to macro `id` (1..=10).
 pub fn macro_fn(id: u16) -> u32 {
-    0x0500_0000 | ((id as u32) << 16)
+    0x0500_0000 | id as u32
 }
 
 pub fn is_macro_fn(id: u32) -> bool {
     id >> 24 == 0x05
 }
 
+/// Macro id referenced by a macro key-function id.
+pub fn macro_id_of(id: u32) -> Option<u16> {
+    if is_macro_fn(id) {
+        Some((id & 0xFF_FFFF) as u16)
+    } else {
+        None
+    }
+}
+
+/// Converts a key function to the 24-bit hardware matrix code, exactly as
+/// `CDevSprime::keyinfo_to_hardware_code` (RVA 0x5AB50) does. `None` mirrors
+/// the original's `-1` ("unsupported / no hardware code") result.
+pub fn key_hw_value(func: u32, macros: &[Macro]) -> Option<u32> {
+    let ty = func >> 24;
+    let code = func & 0xFF_FFFF;
+    match ty {
+        1 => match code {
+            0x11 => Some(0x00120), // left
+            0x12 => Some(0x00420), // middle
+            0x13 => Some(0x00220), // right
+            0x14 => Some(0x01020), // forward
+            0x15 => Some(0x00820), // backward
+            0x17 => Some(0x33240),
+            0x19 => Some(0x00130), // wheel up
+            0x1A => Some(0x0FF30), // wheel down
+            0x1B => Some(0xFF3221),
+            0x1C => Some(0x13221),
+            _ => None,
+        },
+        3 | 4 => match code {
+            0x21 => Some(0x18390), // media player
+            0x22 => Some(0x0CD90), // play / pause
+            0x23 => Some(0x0B790), // stop
+            0x24 => Some(0x0B690), // previous
+            0x25 => Some(0x0B590), // next
+            0x26 => Some(0x0E990), // volume up
+            0x27 => Some(0x0EA90), // volume down
+            0x28 => Some(0x0E290), // mute
+            0x29 => Some(0x06F90), // brightness up
+            0x2A => Some(0x07090), // brightness down
+            0x30 => Some(0x18A90), // mail
+            0x31 => Some(0x19290), // calculator
+            0x32 => Some(0x19490), // explorer
+            0x33 => Some(0x22190), // search
+            0x34 => Some(0x22390), // home
+            0x35 => Some(0x22490), // browser back
+            0x36 => Some(0x22590), // browser forward
+            0x37 => Some(0x22690), // browser stop
+            0x38 => Some(0x22790), // refresh
+            0x39 => Some(0x22A90), // favorites
+            _ => None,
+        },
+        5 => {
+            // Macro key: [0xA0 | trigger mode<=2, 0x20 | buffer id, action count].
+            let m = macros.iter().find(|m| m.id as u32 == code)?;
+            let count = m.actions.len().clamp(1, 0xFF) as u32;
+            let buf_id = ((m.slot as u32) + 1) & 0x0F;
+            Some((count << 16) | ((0x20 | buf_id) << 8) | 0xA0)
+        }
+        6 => match code {
+            0x43 => Some(0x1D0180), // undo
+            0x48 => Some(0x160180), // save
+            0x51 => Some(0x3D0480), // close window
+            0x52 => Some(0x0F0880), // lock PC
+            0x54 => Some(0x150880), // run
+            0x55 => Some(0x070880), // desktop
+            0x56 => Some(0x2E0180), // zoom in
+            0x57 => Some(0x2D0180), // zoom out
+            0x5A => Some(0x4C0580), // task switcher
+            _ => None,
+        },
+        8 => match code {
+            0xA2 => Some(0x070), // disabled
+            0xA7 => Some(0x170),
+            0xA8 => Some(0x250),
+            0xA9 => Some(0x350),
+            0xAA => Some(0x150), // DPI cycle
+            0xAB => Some(0x370), // DPI up
+            0xAC => Some(0x270), // DPI down
+            0xAE => Some(0x470),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn fn_label(id: u32, macros: &[Macro]) -> String {
     if is_macro_fn(id) {
-        let mid = (id >> 16) & 0xFF;
+        let mid = id & 0xFF_FFFF;
         if let Some(m) = macros.iter().find(|m| m.id as u32 == mid) {
             return format!("宏 · {}", m.name);
         }
@@ -112,6 +214,54 @@ pub fn fn_label(id: u32, macros: &[Macro]) -> String {
     fn_of(id)
         .map(|f| f.name.to_string())
         .unwrap_or_else(|| format!("未知 0x{:08X}", id))
+}
+
+/// Maps ids written by the earlier pre-protocol build of this app onto the
+/// stock driver's native encoding. Unknown ids are returned unchanged.
+pub(crate) fn migrate_old_fn(id: u32) -> u32 {
+    if id >> 24 == 0x05 && id & 0x00FF_0000 != 0 {
+        return macro_fn(((id >> 16) & 0xFF) as u16);
+    }
+    match id {
+        0x01110000 => FN_LEFT,
+        0x01130000 => FN_RIGHT,
+        0x01120000 => FN_MIDDLE,
+        0x01140005 => FN_BACKWARD,
+        0x01150004 => FN_FORWARD,
+        0x01160000 => FN_DISABLE,
+        0x01180000 => FN_SCROLL_UP,
+        0x01190000 => FN_SCROLL_DOWN,
+        0x08AA0000 => FN_DPI_CYCLE,
+        0x08AB0000 => FN_DPI_UP,
+        0x08AC0000 => FN_DPI_DOWN,
+        0x08A20000 => FN_DISABLE,
+        0x04210000 => 0x0400_0021,
+        0x04220000 => 0x0400_0022,
+        0x04230000 => 0x0400_0023,
+        0x04240000 => 0x0400_0024,
+        0x04250000 => 0x0400_0025,
+        0x04260000 => 0x0400_0026,
+        0x04270000 => 0x0400_0027,
+        0x04280000 => 0x0400_0028,
+        0x04290000 => 0x0400_0029,
+        0x042A0000 => 0x0400_002A,
+        0x042B0000 => 0x0400_0031,
+        0x042C0000 => FN_DISABLE,
+        0x042D0000 => 0x0400_0030,
+        0x042E0000 => 0x0400_0039,
+        0x042F0000 => 0x0400_0029,
+        0x04300000 => 0x0400_002A,
+        0x06430000 => 0x0600_0051,
+        0x06440000 => 0x0600_0052,
+        0x06450000 => 0x0600_0054,
+        0x06460000 => 0x0600_0056,
+        0x06470000 => 0x0600_0057,
+        0x06480000 => 0x0600_0055,
+        0x06490000 => 0x0600_005A,
+        0x064A0000 => 0x0600_0043,
+        0x064B0000 => 0x0600_0048,
+        other => other,
+    }
 }
 
 /// Display name of an LED effect id.
@@ -126,19 +276,6 @@ pub fn effect_name(e: u8) -> &'static str {
         6 => "多彩",
         _ => "双色",
     }
-}
-
-/// Human readable name of a Windows virtual-key code (for macro recording).
-pub fn vk_name(vk: u32) -> String {
-    unsafe {
-        let sc = MapVirtualKeyW(vk, 0) << 16;
-        let mut buf = [0u16; 64];
-        let n = GetKeyNameTextW(sc as i32, buf.as_mut_ptr(), 64);
-        if n > 0 {
-            return String::from_utf16_lossy(&buf[..n as usize]);
-        }
-    }
-    format!("VK{:02X}", vk)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -178,6 +315,7 @@ pub struct Macro {
     pub slot: u8,
 }
 
+#[derive(Clone)]
 pub struct Settings {
     pub dpi: [u16; 5],
     pub dpi_count: u8,
@@ -200,6 +338,8 @@ pub struct Settings {
     pub motion_sync: bool,
     pub efficiency: bool,
     pub sleep_min: u8,
+    pub light_off_move: bool,
+    pub wakeup: bool,
     pub macros: Vec<Macro>,
 }
 
@@ -218,7 +358,7 @@ impl Default for Settings {
             led_secondary: [140, 60, 255],
             zone_logo: true,
             zone_side: true,
-            keys: [FN_LEFT, FN_RIGHT, 0x01120000, 0x01140005, 0x01150004, 0x08AA0000],
+            keys: [FN_LEFT, FN_RIGHT, FN_MIDDLE, FN_BACKWARD, FN_FORWARD, FN_DPI_CYCLE],
             rate: 1000,
             debounce: 4,
             lod: 1,
@@ -227,6 +367,8 @@ impl Default for Settings {
             motion_sync: true,
             efficiency: false,
             sleep_min: 10,
+            light_off_move: false,
+            wakeup: true,
             macros: (1..=10)
                 .map(|i| Macro { id: i, name: format!("宏 {}", i), slot: i as u8 - 1, actions: Vec::new() })
                 .collect(),
@@ -268,6 +410,8 @@ pub fn save(s: &Settings) {
     ini.set("device", "sync", (s.motion_sync as u8).to_string());
     ini.set("device", "efficiency", (s.efficiency as u8).to_string());
     ini.set("device", "sleep", s.sleep_min.to_string());
+    ini.set("device", "lightoffmove", (s.light_off_move as u8).to_string());
+    ini.set("device", "wakeup", (s.wakeup as u8).to_string());
     ini.set("macros", "count", s.macros.len().to_string());
     for (i, m) in s.macros.iter().enumerate() {
         ini.set("macros", &format!("m{}id", i), m.id.to_string());
@@ -333,7 +477,7 @@ pub fn load() -> Settings {
     s.zone_side = ini.num("led", "side", 1) != 0;
     for (i, slot) in s.keys.iter_mut().enumerate() {
         if let Some(x) = ini.get("keys", &format!("k{}", i)).and_then(|v| v.parse::<u32>().ok()) {
-            *slot = x;
+            *slot = migrate_old_fn(x);
         }
     }
     s.rate = ini.num("device", "rate", 1000) as u16;
@@ -344,6 +488,8 @@ pub fn load() -> Settings {
     s.motion_sync = ini.num("device", "sync", 1) != 0;
     s.efficiency = ini.num("device", "efficiency", 0) != 0;
     s.sleep_min = ini.num("device", "sleep", 10) as u8;
+    s.light_off_move = ini.num("device", "lightoffmove", 0) != 0;
+    s.wakeup = ini.num("device", "wakeup", 1) != 0;
     let mc = ini.num("macros", "count", 4) as usize;
     if mc > 0 {
         let mut ms: Vec<Macro> = Vec::new();

@@ -15,7 +15,9 @@ pub const REPORT_LEN: usize = 33;
 pub const REPORT_ID: u8 = 0x0F;
 
 const ERROR_IO_PENDING: u32 = 997;
-const RETRY_DELAY_MS: [u32; 3] = [20, 20, 100];
+const REPLY_DELAY_MS: u32 = 25;
+const BUSY_RETRY_MS: u32 = 100;
+const MAX_POLLS: usize = 3;
 const IO_TIMEOUT_MS: u32 = 1000;
 const READ_TIMEOUT_MS: u32 = 500;
 
@@ -45,7 +47,10 @@ pub struct Info {
     pub identify: [u8; 4],
     pub fw: u16,
     pub power: u8,
+    /// Raw status byte from the identify reply (p[12] of the payload).
     pub charging: u8,
+    /// True while the mouse reports itself online (payload byte 14).
+    pub online: bool,
 }
 
 impl Device {
@@ -187,16 +192,26 @@ impl Device {
             if HidD_SetFeature(self.handle, buf.as_mut_ptr() as *mut c_void, REPORT_LEN as u32) == 0 {
                 return Err(1);
             }
-            for &delay in RETRY_DELAY_MS.iter() {
-                Sleep(delay);
+            // The stock driver waits 25 ms (15 ms for identify) after a
+            // SetFeature, then polls GetFeature up to three times. Status 1
+            // means "busy, retry after 100 ms", 2 means the mouse is offline.
+            Sleep(if cmd == 0x30 { 15 } else { REPLY_DELAY_MS });
+            for attempt in 0..MAX_POLLS {
                 let mut rb = [0u8; REPORT_LEN];
                 rb[0] = REPORT_ID;
                 if HidD_GetFeature(self.handle, rb.as_mut_ptr() as *mut c_void, REPORT_LEN as u32) == 0 {
-                    continue;
+                    return Err(1);
                 }
                 match rb[3] {
-                    0 => return Ok(rb[7..].to_vec()),
-                    1 | 2 => continue, // busy / retry
+                    0 => return Ok(rb[7..REPORT_LEN].to_vec()),
+                    1 => {
+                        if attempt + 1 < MAX_POLLS {
+                            Sleep(BUSY_RETRY_MS);
+                            continue;
+                        }
+                        return Err(2);
+                    }
+                    2 => return Err(3),
                     st => return Err(100 + st as u32),
                 }
             }
@@ -304,8 +319,12 @@ impl Device {
 }
 
 /// Decodes the 0x30 identify / status reply.
+///
+/// Layout verified against `CDevSprime::GetDeviceInfo` / `GetPower` /
+/// `GetOnline`: `[0..4]` identify, `[4..6]` firmware (little endian),
+/// `[11]` battery percent, `[12]` status byte, `[14]` online flag.
 fn parse_info(p: &[u8]) -> Option<Info> {
-    if p.len() < 12 {
+    if p.len() < 15 {
         return None;
     }
     let mut identify = [0u8; 4];
@@ -313,8 +332,9 @@ fn parse_info(p: &[u8]) -> Option<Info> {
     Some(Info {
         identify,
         fw: (p[5] as u16) << 8 | p[4] as u16,
-        power: p[9],
-        charging: p[8],
+        power: p[11],
+        charging: p[12],
+        online: p[14] != 0,
     })
 }
 

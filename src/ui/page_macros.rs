@@ -1,202 +1,291 @@
-//! Macro editor page: macro list, action list and editing buttons.
+//! Macro editor page: macro list, action list and key-pick dialog.
 
-use super::*;
+use tessera_components::alignment::{CrossAxisAlignment, MainAxisAlignment};
+use tessera_components::column::column;
+use tessera_components::flow_row::flow_row;
+use tessera_components::md3::button::button;
+use tessera_components::md3::chip::chip;
+use tessera_components::md3::modifier::ModifierExt as _;
+use tessera_components::md3::scrollable::ScrollableController;
+use tessera_components::md3::text::text;
+use tessera_components::row::row;
+use tessera_components::spacer::spacer;
+use tessera_foundation::modifier::ModifierExt as _;
+use tessera_ui::{Dp, Modifier, State, remember};
 
-const BTN_RECORD: u32 = 1100;
-const BTN_DELAY: u32 = 1101;
-const BTN_CLEAR: u32 = 1102;
-const BTN_PUSH: u32 = 1103;
+use super::state::*;
+use super::widgets::section;
+use crate::model::*;
 
-impl App {
-    pub(crate) fn page_macros(&mut self, r: Rect) {
-        let (left, right) = self.columns(r, self.px(260.0));
+const LETTERS: [(&str, u16); 26] = [
+    ("A", 0x41), ("B", 0x42), ("C", 0x43), ("D", 0x44), ("E", 0x45), ("F", 0x46),
+    ("G", 0x47), ("H", 0x48), ("I", 0x49), ("J", 0x4A), ("K", 0x4B), ("L", 0x4C),
+    ("M", 0x4D), ("N", 0x4E), ("O", 0x4F), ("P", 0x50), ("Q", 0x51), ("R", 0x52),
+    ("S", 0x53), ("T", 0x54), ("U", 0x55), ("V", 0x56), ("W", 0x57), ("X", 0x58),
+    ("Y", 0x59), ("Z", 0x5A),
+];
+const DIGITS: [(&str, u16); 10] = [
+    ("1", 0x31), ("2", 0x32), ("3", 0x33), ("4", 0x34), ("5", 0x35),
+    ("6", 0x36), ("7", 0x37), ("8", 0x38), ("9", 0x39), ("0", 0x30),
+];
+const FKEYS: [(&str, u16); 12] = [
+    ("F1", 0x70), ("F2", 0x71), ("F3", 0x72), ("F4", 0x73), ("F5", 0x74), ("F6", 0x75),
+    ("F7", 0x76), ("F8", 0x77), ("F9", 0x78), ("F10", 0x79), ("F11", 0x7A), ("F12", 0x7B),
+];
+const SPECIAL: [(&str, u16); 12] = [
+    ("Space", 0x20), ("Enter", 0x0D), ("Esc", 0x1B), ("Tab", 0x09),
+    ("Backspace", 0x08), ("Delete", 0x2E), ("Up", 0x26), ("Down", 0x28),
+    ("Left", 0x25), ("Right", 0x27), ("Home", 0x24), ("End", 0x23),
+];
 
-        self.panel(left, CARD_RADIUS);
-        self.c.text(self.f.h3, "宏列表", left.x + self.px(18.0), left.y + self.px(16.0), self.th.text);
-        let mut y = left.y + self.px(50.0);
-        for (i, m) in self.s.macros.clone().iter().enumerate() {
-            let item = Rect::new(left.x + self.px(10.0), y, left.w - self.px(20.0), self.px(54.0));
-            let sel = self.sel_macro == i;
-            let hov = self.hit(item);
-            if hov {
-                self.hot = 1000 + i as u32;
-            }
-            if sel {
-                self.c.fill_round(item, self.px(10.0), self.th.accent_dim);
-            } else if hov {
-                self.c.fill_round(item, self.px(10.0), self.th.card_hi);
-            }
-            self.c.text(
-                self.f.body,
-                &m.name,
-                item.x + self.px(14.0),
-                item.y + self.px(10.0),
-                if sel { self.th.text } else { self.th.text_dim },
-            );
-            self.c.text(
-                self.f.tiny,
-                &format!("{} 个动作 · 槽位 {}", m.actions.len(), m.slot + 1),
-                item.x + self.px(14.0),
-                item.y + self.px(32.0),
-                self.th.text_mute,
-            );
-            if hov && self.clicked {
-                self.sel_macro = i;
-            }
-            y += self.px(58.0);
-        }
-
-        self.panel(right, CARD_RADIUS);
-        if self.sel_macro >= self.s.macros.len() {
-            self.sel_macro = 0;
-        }
-        let m = self.s.macros[self.sel_macro].clone();
-        self.c.text(self.f.h2, &m.name, right.x + self.px(22.0), right.y + self.px(18.0), self.th.text);
-        self.c.text(
-            self.f.small,
-            &format!("{} 个动作", m.actions.len()),
-            right.x + self.px(22.0),
-            right.y + self.px(46.0),
-            self.th.text_mute,
-        );
-
-        let btns = [
-            ("录入按键", BTN_RECORD),
-            ("插入延时", BTN_DELAY),
-            ("清空", BTN_CLEAR),
-            ("下发到鼠标", BTN_PUSH),
-        ];
-        let mut bx = right.right() - self.px(22.0);
-        for (label, id) in btns.iter().rev() {
-            let w = self.c.text_w(self.f.small, label) + self.px(20.0);
-            bx -= w;
-            let primary = *id == BTN_PUSH;
-            let enabled = self.link.is_connected() || !primary;
-            if self.button_style(*id, Rect::new(bx, right.y + self.px(22.0), w, self.px(30.0)), label, primary, enabled) {
-                match *id {
-                    BTN_RECORD => {
-                        self.capturing = true;
-                        self.toast("请按下要录制的按键，ESC 结束");
-                    }
-                    BTN_DELAY => {
-                        if let Some(mm) = self.s.macros.get_mut(self.sel_macro) {
-                            mm.actions.push(Action {
-                                kind: ActKind::Delay,
-                                code: 0,
-                                delay: 50,
-                                vk_name: "延时 50ms".into(),
-                            });
-                        }
-                    }
-                    BTN_CLEAR => {
-                        if let Some(mm) = self.s.macros.get_mut(self.sel_macro) {
-                            mm.actions.clear();
-                        }
-                    }
-                    BTN_PUSH => {
-                        if let Some(mm) = self.s.macros.get(self.sel_macro).cloned() {
-                            let ok = self.link.write_macro(&mm);
-                            self.toast(if ok { "宏已下发" } else { "宏下发失败" });
-                        }
-                    }
-                    _ => {}
-                }
-                save(&self.s);
-            }
-            bx -= self.px(8.0);
-        }
-
-        let list = Rect::new(
-            right.x + self.px(16.0),
-            right.y + self.px(70.0),
-            right.w - self.px(32.0),
-            right.bottom() - right.y - self.px(86.0),
-        );
-        self.c.fill_round(list, self.px(10.0), blend(self.th.card, self.th.bg, 0.5));
-        let oldclip = self.c.clip_to(list);
-        let mut y = list.y + self.px(8.0) - self.scroll_macros;
-        if m.actions.is_empty() {
-            let bh = self.px(150.0);
-            let by = list.cy() - bh / 2 - self.px(10.0);
-            // keyboard glyph
-            let kx = list.cx() - self.px(26.0);
-            self.c.stroke_round(Rect::new(kx, by, self.px(52.0), self.px(34.0)), self.px(8.0), self.th.line_hi, 2);
-            for r in 0..2 {
-                for c in 0..5 {
-                    self.c.fill_round(
-                        Rect::new(kx + self.px(8.0) + c * self.px(8.0), by + self.px(8.0) + r * self.px(9.0), self.px(4.0), self.px(4.0)),
-                        1,
-                        self.th.line_hi,
-                    );
-                }
-            }
-            self.c.text_c(self.f.h3, "还没有动作", list.cx(), by + self.px(52.0), self.th.text);
-            self.c.text_c(
-                self.f.small,
-                "点击右上角「录入按键」，然后按下想录进宏的键",
-                list.cx(),
-                by + self.px(76.0),
-                self.th.text_mute,
-            );
-            self.c.text_c(
-                self.f.tiny,
-                "Esc 结束录制 · 点击任意动作行可删除 · 支持插入延时",
-                list.cx(),
-                by + self.px(98.0),
-                blend(self.th.text_mute, self.th.bg, 0.25),
-            );
-        }
-        for (i, a) in m.actions.iter().enumerate() {
-            let row = Rect::new(list.x + self.px(8.0), y, list.w - self.px(16.0), self.px(34.0));
-            if row.y >= list.y && row.bottom() <= list.bottom() {
-                let hov = self.hit(row);
-                if hov {
-                    self.hot = 1200 + i as u32;
-                }
-                if hov {
-                    self.c.fill_round(row, self.px(7.0), self.th.card_hi);
-                }
-                let kind = match a.kind {
-                    ActKind::KeyDown => "按下",
-                    ActKind::KeyUp => "抬起",
-                    ActKind::MouseDown => "鼠标按下",
-                    ActKind::MouseUp => "鼠标抬起",
-                    ActKind::Delay => "延时",
-                };
-                let col = match a.kind {
-                    ActKind::Delay => self.th.warn,
-                    ActKind::KeyUp | ActKind::MouseUp => self.th.text_dim,
-                    _ => self.th.accent,
-                };
-                self.c.fill_round(
-                    Rect::new(row.x + self.px(8.0), row.cy() - self.px(3.0), self.px(6.0), self.px(6.0)),
-                    3,
-                    col,
-                );
-                self.c.text(self.f.small, kind, row.x + self.px(24.0), row.cy() - self.px(8.0), self.th.text_dim);
-                self.c.text(self.f.small, &a.vk_name, row.x + self.px(96.0), row.cy() - self.px(8.0), self.th.text);
-                if a.kind == ActKind::Delay {
-                    self.c.text_r(
-                        self.f.tiny,
-                        &format!("{} ms", a.delay),
-                        row.right() - self.px(24.0),
-                        row.cy() - self.px(7.0),
-                        self.th.text_mute,
-                    );
-                }
-                if hov && self.clicked {
-                    if let Some(mm) = self.s.macros.get_mut(self.sel_macro) {
-                        mm.actions.remove(i);
-                    }
-                    break;
-                }
-            }
-            y += self.px(36.0);
-        }
-        let content_h = y - (list.y + self.px(8.0)) + self.scroll_macros;
-        self.c.restore_clip(oldclip);
-        let (offset, max) = self.wheel_scroll(list, self.scroll_macros, content_h);
-        self.scroll_macros = offset;
-        self.scrollbar(list, self.scroll_macros, content_h, max);
+fn kind_name(k: ActKind) -> &'static str {
+    match k {
+        ActKind::KeyDown => "按下",
+        ActKind::KeyUp => "抬起",
+        ActKind::MouseDown => "鼠标按下",
+        ActKind::MouseUp => "鼠标抬起",
+        ActKind::Delay => "延时",
     }
+}
+
+fn record_key(st: State<UiState>, name: &'static str, vk: u16) {
+    st.with_mut(|u| {
+        if let Some(m) = u.s.macros.get_mut(u.sel_macro) {
+            m.actions.push(Action { kind: ActKind::KeyDown, code: vk, delay: 0, vk_name: name.to_string() });
+            m.actions.push(Action { kind: ActKind::KeyUp, code: vk, delay: 20, vk_name: name.to_string() });
+        }
+    });
+}
+
+fn key_row(st: State<UiState>, keys: &'static [(&'static str, u16)]) {
+    flow_row()
+        .modifier(Modifier::new().fill_max_width())
+        .item_spacing(Dp(6.0))
+        .line_spacing(Dp(4.0))
+        .children(move || {
+            for (name, vk) in keys {
+                let st1 = st;
+                let n = *name;
+                let code = *vk;
+                button()
+                    .tonal()
+                    .on_click(move || record_key(st1, n, code))
+                    .child(move || text(n.to_string()).size(Dp(13.0)));
+            }
+        });
+}
+
+fn selected_macro(st: State<UiState>) -> Macro {
+    let s = st.with(|v| v.s.clone());
+    let sel = st.with(|v| v.sel_macro).min(s.macros.len().saturating_sub(1));
+    s.macros.get(sel).cloned().unwrap_or(Macro {
+        id: 1,
+        name: "宏".into(),
+        actions: Vec::new(),
+        slot: 0,
+    })
+}
+
+pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
+    let capture_open = st.with(|v| v.capture_dialog);
+
+    column()
+        .modifier(Modifier::new().fill_max_size())
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .children(move || {
+            if capture_open {
+                section()
+                    .title("录入按键")
+                    .subtitle("点击下方按键即可追加到当前宏（按下 + 抬起），完成后点击「完成」")
+                    .child(move || {
+                        key_row(st, &LETTERS[0..13]);
+                        key_row(st, &LETTERS[13..26]);
+                        key_row(st, &DIGITS);
+                        key_row(st, &FKEYS[0..6]);
+                        key_row(st, &FKEYS[6..12]);
+                        key_row(st, &SPECIAL[0..6]);
+                        key_row(st, &SPECIAL[6..12]);
+                        spacer().modifier(Modifier::new().height(Dp(12.0)));
+                        let st6 = st;
+                        button()
+                            .filled()
+                            .on_click(move || st6.with_mut(|u| u.capture_dialog = false))
+                            .child(|| text("完成".to_string()).size(Dp(14.0)));
+                    });
+            } else {
+                row()
+                    .modifier(Modifier::new().fill_max_size())
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .children(move || {
+                        column()
+                            .modifier(Modifier::new().width(Dp(250.0)))
+                            .children(move || {
+                        section()
+                            .title("宏列表")
+                            .subtitle("共 10 个宏槽位")
+                            .child(move || {
+                                let scroll = remember(ScrollableController::new);
+                                column()
+                                    .modifier(
+                                        Modifier::new()
+                                            .width(Dp(210.0))
+                                            .height(Dp(480.0))
+                                            .vertical_scroll(scroll),
+                                    )
+                                    .children(move || {
+                                        let s = st.with(|v| v.s.clone());
+                                        let sel = st.with(|v| v.sel_macro).min(9);
+                                        for (i, m) in s.macros.iter().enumerate() {
+                                            let st1 = st;
+                                            chip()
+                                                .filter(format!("{}  ({})", m.name, m.actions.len()))
+                                                .selected(sel == i)
+                                                .on_click(move || st1.with_mut(|u| u.sel_macro = i));
+                                        }
+                                    });
+                            });
+                        });
+                        spacer().modifier(Modifier::new().width(Dp(16.0)));
+                        let m_head = selected_macro(st);
+                        let m_name = m_head.name.clone();
+                        let m_count = m_head.actions.len();
+                        let m_slot = m_head.slot;
+                        column()
+                            .modifier(Modifier::new().weight(1.0))
+                            .cross_axis_alignment(CrossAxisAlignment::Start)
+                            .children(move || {
+                                let sel = st.with(|v| v.sel_macro);
+                                section()
+                                    .title(m_name.clone())
+                                    .subtitle(format!("{} 个动作 · 槽位 {}", m_count, m_slot + 1))
+                                    .child(move || {
+                                        row()
+                                            .modifier(Modifier::new().fill_max_width())
+                                            .cross_axis_alignment(CrossAxisAlignment::Center)
+                                            .children(move || {
+                                                let st1 = st;
+                                                button()
+                                                    .filled()
+                                                    .on_click(move || {
+                                                        st1.with_mut(|u| u.capture_dialog = true)
+                                                    })
+                                                    .child(|| text("录入按键".to_string()).size(Dp(14.0)));
+                                                spacer().modifier(Modifier::new().width(Dp(8.0)));
+                                                let st2 = st;
+                                                button()
+                                                    .tonal()
+                                                    .on_click(move || {
+                                                        st2.with_mut(|u| {
+                                                            if let Some(mm) =
+                                                                u.s.macros.get_mut(u.sel_macro)
+                                                            {
+                                                                mm.actions.push(Action {
+                                                                    kind: ActKind::Delay,
+                                                                    code: 0,
+                                                                    delay: 50,
+                                                                    vk_name: "延时 50ms".into(),
+                                                                });
+                                                            }
+                                                        })
+                                                    })
+                                                    .child(|| text("插入延时".to_string()).size(Dp(14.0)));
+                                                spacer().modifier(Modifier::new().width(Dp(8.0)));
+                                                let st3 = st;
+                                                button()
+                                                    .outlined()
+                                                    .on_click(move || {
+                                                        st3.with_mut(|u| {
+                                                            if let Some(mm) =
+                                                                u.s.macros.get_mut(u.sel_macro)
+                                                            {
+                                                                mm.actions.clear();
+                                                            }
+                                                        })
+                                                    })
+                                                    .child(|| text("清空".to_string()).size(Dp(14.0)));
+                                                spacer().modifier(Modifier::new().width(Dp(8.0)));
+                                                let st4 = st;
+                                                let rt4 = rt;
+                                                let connected = st.with(|v| v.dev.connected);
+                                                button()
+                                                    .filled()
+                                                    .enabled(connected)
+                                                    .on_click(move || push_macro(st4, rt4, sel))
+                                                    .child(|| text("下发到鼠标".to_string()).size(Dp(14.0)));
+                                            });
+                                        spacer().modifier(Modifier::new().height(Dp(12.0)));
+                                        let m = selected_macro(st);
+                                        if m.actions.is_empty() {
+                                            column()
+                                                .modifier(
+                                                    Modifier::new()
+                                                        .fill_max_width()
+                                                        .height(Dp(300.0))
+                                                        .padding_all(Dp(20.0)),
+                                                )
+                                                .main_axis_alignment(MainAxisAlignment::Center)
+                                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                                .children(|| {
+                                                    text("还没有动作".to_string()).size(Dp(20.0));
+                                                    text(
+                                                        "点击上方「录入按键」，在弹窗中选择要录进宏的按键"
+                                                            .to_string(),
+                                                    )
+                                                    .size(Dp(13.0));
+                                                    text("点击任意动作行可删除 · 支持插入延时".to_string())
+                                                        .size(Dp(12.0));
+                                                });
+                                        } else {
+                                            let scroll = remember(ScrollableController::new);
+                                            column()
+                                                .modifier(
+                                                    Modifier::new()
+                                                        .fill_max_width()
+                                                        .height(Dp(360.0))
+                                                        .vertical_scroll(scroll),
+                                                )
+                                                .cross_axis_alignment(CrossAxisAlignment::Start)
+                                                .children(move || {
+                                                    let m = selected_macro(st);
+                                                    for (i, a) in m.actions.iter().enumerate() {
+                                                        let st5 = st;
+                                                        let label = if a.kind == ActKind::Delay {
+                                                            format!(
+                                                                "{:>2}. {} · {} ms          ✕",
+                                                                i + 1,
+                                                                kind_name(a.kind),
+                                                                a.delay
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "{:>2}. {} · {}          ✕",
+                                                                i + 1,
+                                                                kind_name(a.kind),
+                                                                a.vk_name
+                                                            )
+                                                        };
+                                                        button()
+                                                            .text()
+                                                            .on_click(move || {
+                                                                st5.with_mut(|u| {
+                                                                    if let Some(mm) =
+                                                                        u.s.macros.get_mut(u.sel_macro)
+                                                                    {
+                                                                        if i < mm.actions.len() {
+                                                                            mm.actions.remove(i);
+                                                                        }
+                                                                    }
+                                                                })
+                                                            })
+                                                            .child(move || {
+                                                                text(label.clone()).size(Dp(13.0))
+                                                            });
+                                                    }
+                                                });
+                                        }
+                                    });
+                            });
+                    });
+            }
+        });
 }
