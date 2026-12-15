@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build release binary
+        run: cargo build --release --target x86_64-pc-windows-msvc --verbose
+
+      - name: Self-test (headless UI + protocol encoders)
+        shell: pwsh
+        run: |
+          $env:AZZOR_SELFTEST = "1"
+          $env:AZZOR_SELFTEST_LOG = "$PWD\selftest.log"
+          $exe = ".\target\x86_64-pc-windows-msvc\release\AZZOR.exe"
+          $p = Start-Process -FilePath $exe -Wait -PassThru
+          if (Test-Path .\selftest.log) { Get-Content .\selftest.log }
+          Write-Host "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Report binary size
+        shell: pwsh
+        run: |
+          $f = Get-Item .\target\x86_64-pc-windows-msvc\release\AZZOR.exe
+          "{0:N0} bytes ({1:N1} KiB)" -f $f.Length, ($f.Length / 1KB)
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: AZZOR-AZ50-x64
+          path: target/x86_64-pc-windows-msvc/release/AZZOR.exe
+          if-no-files-found: error
+
+      - name: Upload self-test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-log
+          path: selftest.log
+          if-no-files-found: warn

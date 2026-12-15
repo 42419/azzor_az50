@@ -1,0 +1,8 @@
+/target
+/dist
+/preview
+/shots
+/screenshots
+/.cargo
+selftest.log
+*.bmp
