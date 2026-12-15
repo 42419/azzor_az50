@@ -1,7 +1,14 @@
 //! High-level device control built on the reversed protocol.
+//!
+//! `Link` owns the open HID handle and exposes one method per settings group;
+//! the pure payload encoders are associated functions so the self-test can
+//! check them without hardware attached.
+
 pub use crate::hid::Transport;
-use crate::hid::{Device, Info};
+use crate::hid::{Device, DeviceRef, Info};
 use crate::model::*;
+
+const LOG_LIMIT: usize = 120;
 
 pub struct Link {
     pub dev: Option<Device>,
@@ -19,26 +26,30 @@ impl Link {
 
     pub fn connect(&mut self) -> bool {
         self.disconnect();
-        let list = Device::enumerate();
-        let mut cands: Vec<(String, u16, u16, String)> = list.into_iter()
-            .filter(|(_, v, p, _)| *v == VID && (*p == PID_WIRED || *p == PID_WIRELESS))
+        let mut cands: Vec<DeviceRef> = Device::enumerate()
+            .into_iter()
+            .filter(|d| d.vid == VID && (d.pid == PID_WIRED || d.pid == PID_WIRELESS))
             .collect();
-        if cands.is_empty() { self.last_error = "未找到设备（VID 088D / PID 052E·052F）".into(); return false; }
+        if cands.is_empty() {
+            self.last_error = "未找到设备（VID 088D / PID 052E·052F）".into();
+            return false;
+        }
         // prefer wireless (larger PID) then wired
-        cands.sort_by_key(|(_, _, p, _)| if *p == PID_WIRELESS { 0 } else { 1 });
-        for (path, v, p, prod) in cands {
-            if let Some(mut d) = Device::open(&path, v, p) {
-                d.product = prod.clone();
-                if let Some(info) = d.handshake(IDENTIFY) {
-                    self.log.push(format!("connected {} pid={:04X} transport={:?}", path, p, d.transport));
-                    self.wired = p == PID_WIRED;
-                    self.dev = Some(d);
+        cands.sort_by_key(|d| if d.pid == PID_WIRELESS { 0 } else { 1 });
+        for cand in cands {
+            if let Some(mut dev) = Device::open(&cand.path) {
+                if let Some(info) = dev.handshake(IDENTIFY) {
+                    self.push_log(format!(
+                        "connected {} pid={:04X} transport={:?}",
+                        cand.path, cand.pid, dev.transport
+                    ));
+                    self.wired = cand.pid == PID_WIRED;
+                    self.dev = Some(dev);
                     self.info = Some(info);
                     self.last_error.clear();
                     return true;
                 }
-                let mut d2 = d;
-                d2.close();
+                dev.close();
             }
         }
         self.last_error = "设备已找到但握手失败".into();
@@ -62,22 +73,30 @@ impl Link {
         }
     }
 
+    /// Appends to the in-memory communication log, keeping it bounded.
+    fn push_log(&mut self, line: String) {
+        if self.log.len() >= LOG_LIMIT {
+            self.log.remove(0);
+        }
+        self.log.push(line);
+    }
+
     fn cmd(&mut self, name: &str, c: u8, sub: u8, param: u8, p: &[u8]) -> bool {
-        if let Some(d) = self.dev.as_mut() {
-            match d.transact(c, sub, param, p) {
-                Ok(r) => {
-                    if self.log.len() > 120 { self.log.remove(0); }
-                    self.log.push(format!("{} cmd=0x{:02X} ok ({}B)", name, c, r.len()));
-                    true
-                }
-                Err(e) => {
-                    if self.log.len() > 120 { self.log.remove(0); }
-                    self.log.push(format!("{} cmd=0x{:02X} ERR {}", name, c, e));
-                    self.last_error = format!("{} 失败 (code {})", name, e);
-                    false
-                }
+        let result = match self.dev.as_mut() {
+            Some(d) => d.transact(c, sub, param, p),
+            None => return false,
+        };
+        match result {
+            Ok(r) => {
+                self.push_log(format!("{} cmd=0x{:02X} ok ({}B)", name, c, r.len()));
+                true
             }
-        } else { false }
+            Err(e) => {
+                self.push_log(format!("{} cmd=0x{:02X} ERR {}", name, c, e));
+                self.last_error = format!("{} 失败 (code {})", name, e);
+                false
+            }
+        }
     }
 
     pub fn apply_all(&mut self, s: &Settings) -> bool {
@@ -94,7 +113,9 @@ impl Link {
         ok &= self.set_bool(0x12, s.motion_sync, "运动同步");
         ok &= self.set_bool(0x13, s.efficiency, "省电模式");
         ok &= self.set_sleep(s.sleep_min);
-        for i in 0..6 { ok &= self.set_key(i as u8 + 1, s.keys[i]); }
+        for (i, key) in s.keys.iter().enumerate() {
+            ok &= self.set_key(i as u8 + 1, *key);
+        }
         for m in &s.macros { if !m.actions.is_empty() { self.write_macro(m); } }
         ok
     }
@@ -265,10 +286,6 @@ impl Link {
             off += chunk.len();
         }
         ok
-    }
-
-    pub fn raw(&mut self, c: u8, sub: u8, param: u8, p: &[u8]) -> Option<Vec<u8>> {
-        if let Some(d) = self.dev.as_mut() { d.transact(c, sub, param, p).ok() } else { None }
     }
 }
 

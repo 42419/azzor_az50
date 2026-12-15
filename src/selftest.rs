@@ -74,16 +74,12 @@ pub fn run() -> i32 {
     r.eq("dpi colour payload length", Link::dpi_color_payload(&s).len(), 24usize);
     r.eq("dpi colour first stage R", Link::dpi_color_payload(&s)[0], 0u8);
 
-    let mut s2 = Settings::default();
-    s2.dpi_count = 3;
-    s2.dpi_active = 4;
+    let s2 = Settings { dpi_count: 3, dpi_active: 4, ..Default::default() };
     let d2 = Link::dpi_payload(&s2);
     r.eq("dpi header clamped", d2[0], 0x33u8);
     r.eq("dpi mask for 3 stages", d2[1], 0x07u8);
 
-    let mut s3 = Settings::default();
-    s3.led_effect = 3;
-    s3.led_speed = 2;
+    let s3 = Settings { led_effect: 3, led_speed: 2, ..Default::default() };
     let l1 = Link::led_payload(&s3, 1);
     let l2 = Link::led_payload(&s3, 2);
     r.eq("led v1 mode byte", l1[0], 3u8);
@@ -122,6 +118,7 @@ pub fn run() -> i32 {
     r.eq("ini key round-trip", back.keys[2], 0x02000005u32);
     r.eq("ini bool round-trip", back.efficiency, true);
     r.eq("ini macro round-trip", back.macros[0].actions.len(), 3usize);
+    r.eq("ini macro count round-trip", back.macros.len(), 10usize);
 
     // ---- UI driven by simulated clicks ---------------------------------
     let screen = unsafe { GetDC(core::ptr::null_mut()) };
@@ -131,7 +128,7 @@ pub fn run() -> i32 {
     if screen.is_null() || mem.is_null() || bmp.is_null() {
         r.check("gdi surfaces", false, "CreateCompatibleDC/Bitmap failed");
     } else {
-        let mut cv = Canvas::new(mem, 1180, 780, 1.0);
+        let mut cv = Canvas::new(mem, 1180, 780);
         let mut app = App::new(1.0);
         app.s = Settings::default();
 

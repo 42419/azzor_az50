@@ -16,8 +16,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: clippy
 
-      - name: Build release binary
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --release --target x86_64-pc-windows-msvc -- -D warnings
+
+      - name: Build release binary (warnings are errors)
+        env:
+          RUSTFLAGS: -D warnings
         run: cargo build --release --target x86_64-pc-windows-msvc --verbose
 
       - name: Self-test (headless UI + protocol encoders)

@@ -1,4 +1,7 @@
 //! Minimal Win32 FFI layer (no external crates).
+//!
+//! Type and constant names follow the Windows SDK spelling (`HWND`, `HDC`, …).
+#![allow(clippy::upper_case_acronyms)]
 #![allow(non_snake_case, dead_code, non_camel_case_types)]
 
 use core::ffi::c_void;
@@ -261,6 +264,7 @@ pub const GENERIC_WRITE: u32 = 0x40000000;
 pub const FILE_SHARE_READ: u32 = 1;
 pub const FILE_SHARE_WRITE: u32 = 2;
 pub const OPEN_EXISTING: u32 = 3;
+pub const CREATE_ALWAYS: u32 = 2;
 pub const FILE_FLAG_OVERLAPPED: u32 = 0x40000000;
 pub const CP_UTF8: u32 = 65001;
 pub const CP_ACP: u32 = 0;
@@ -308,17 +312,27 @@ pub const DIGCF_PRESENT: u32 = 0x02;
 pub const DIGCF_DEVICEINTERFACE: u32 = 0x10;
 
 // ---- helpers ----
+/// Encodes a Rust string as a NUL-terminated UTF-16 buffer for `*W` APIs.
 pub fn wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);
     v
 }
-pub fn rgb(r: u8, g: u8, b: u8) -> u32 { (r as u32) | ((g as u32) << 8) | ((b as u32) << 16) }
-pub fn blend(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0.0, 1.0);
-    let ar = (a & 0xFF) as f32; let ag = ((a >> 8) & 0xFF) as f32; let ab = ((a >> 16) & 0xFF) as f32;
-    let br = (b & 0xFF) as f32; let bg = ((b >> 8) & 0xFF) as f32; let bb = ((b >> 16) & 0xFF) as f32;
-    rgb((ar + (br - ar) * t) as u8, (ag + (bg - ag) * t) as u8, (ab + (bb - ab) * t) as u8)
+
+/// `OVERLAPPED` as laid out on 64-bit Windows.
+#[repr(C)]
+pub struct OVERLAPPED {
+    pub internal: usize,
+    pub internal_high: usize,
+    pub offset: u32,
+    pub offset_high: u32,
+    pub event: HANDLE,
+}
+
+impl OVERLAPPED {
+    pub fn new(event: HANDLE) -> OVERLAPPED {
+        OVERLAPPED { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event }
+    }
 }
 
 pub const HALFTONE: i32 = 4;

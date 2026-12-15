@@ -1,6 +1,8 @@
 //! Settings model, key-function catalogue, persistence.
+
+use crate::fileio;
+use crate::ini::{parse_u16_list, Ini};
 use crate::sys::*;
-use core::ffi::c_void;
 
 pub const VID: u16 = 0x088D;
 pub const PID_WIRED: u16 = 0x052E;
@@ -9,6 +11,14 @@ pub const IDENTIFY: [u8; 4] = [0x4D, 0x31, 0x35, 0x36]; // "M156"
 
 pub const DPI_MIN: u16 = 100;
 pub const DPI_MAX: u16 = 26000;
+
+/// Key-function id for "left click" (the default of button 1).
+pub const FN_LEFT: u32 = 0x01110000;
+/// Key-function id for "right click" (the default of button 2).
+pub const FN_RIGHT: u32 = 0x01130000;
+
+const APP_NAME: &str = "AZZOR";
+const SETTINGS_FILE: &str = "settings.ini";
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct KeyFn {
@@ -26,8 +36,8 @@ pub const G_MACRO: u8 = 4;
 pub const G_DISABLE: u8 = 5;
 
 pub static FN_TABLE: &[KeyFn] = &[
-    KeyFn { id: 0x01110000, group: G_MOUSE, name: "左键", en: "Left click" },
-    KeyFn { id: 0x01130000, group: G_MOUSE, name: "右键", en: "Right click" },
+    KeyFn { id: FN_LEFT, group: G_MOUSE, name: "左键", en: "Left click" },
+    KeyFn { id: FN_RIGHT, group: G_MOUSE, name: "右键", en: "Right click" },
     KeyFn { id: 0x01120000, group: G_MOUSE, name: "中键", en: "Middle click" },
     KeyFn { id: 0x01140005, group: G_MOUSE, name: "后退", en: "Back" },
     KeyFn { id: 0x01150004, group: G_MOUSE, name: "前进", en: "Forward" },
@@ -78,21 +88,79 @@ pub fn group_name(g: u8) -> &'static str {
     }
 }
 
-pub fn fn_of(id: u32) -> Option<&'static KeyFn> { FN_TABLE.iter().find(|f| f.id == id) }
+pub fn fn_of(id: u32) -> Option<&'static KeyFn> {
+    FN_TABLE.iter().find(|f| f.id == id)
+}
+
+/// Key-function id that binds a mouse button to macro `id` (type byte 0x05).
+pub fn macro_fn(id: u16) -> u32 {
+    0x0500_0000 | ((id as u32) << 16)
+}
+
+pub fn is_macro_fn(id: u32) -> bool {
+    id >> 24 == 0x05
+}
 
 pub fn fn_label(id: u32, macros: &[Macro]) -> String {
-    if id >> 24 == 5 {
+    if is_macro_fn(id) {
         let mid = (id >> 16) & 0xFF;
         if let Some(m) = macros.iter().find(|m| m.id as u32 == mid) {
             return format!("宏 · {}", m.name);
         }
         return "宏（空）".into();
     }
-    fn_of(id).map(|f| f.name.to_string()).unwrap_or_else(|| format!("未知 0x{:08X}", id))
+    fn_of(id)
+        .map(|f| f.name.to_string())
+        .unwrap_or_else(|| format!("未知 0x{:08X}", id))
+}
+
+/// Display name of an LED effect id.
+pub fn effect_name(e: u8) -> &'static str {
+    match e {
+        0 => "关闭",
+        1 => "常亮",
+        2 => "呼吸",
+        3 => "彩虹",
+        4 => "反应",
+        5 => "流光",
+        6 => "多彩",
+        _ => "双色",
+    }
+}
+
+/// Human readable name of a Windows virtual-key code (for macro recording).
+pub fn vk_name(vk: u32) -> String {
+    unsafe {
+        let sc = MapVirtualKeyW(vk, 0) << 16;
+        let mut buf = [0u16; 64];
+        let n = GetKeyNameTextW(sc as i32, buf.as_mut_ptr(), 64);
+        if n > 0 {
+            return String::from_utf16_lossy(&buf[..n as usize]);
+        }
+    }
+    format!("VK{:02X}", vk)
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum ActKind { KeyDown, KeyUp, MouseDown, MouseUp, Delay }
+pub enum ActKind {
+    KeyDown,
+    KeyUp,
+    MouseDown,
+    MouseUp,
+    Delay,
+}
+
+impl ActKind {
+    pub fn from_u8(v: u8) -> ActKind {
+        match v {
+            0 => ActKind::KeyDown,
+            1 => ActKind::KeyUp,
+            2 => ActKind::MouseDown,
+            3 => ActKind::MouseUp,
+            _ => ActKind::Delay,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Action {
@@ -150,7 +218,7 @@ impl Default for Settings {
             led_secondary: [140, 60, 255],
             zone_logo: true,
             zone_side: true,
-            keys: [0x01110000, 0x01130000, 0x01120000, 0x01140005, 0x01150004, 0x08AA0000],
+            keys: [FN_LEFT, FN_RIGHT, 0x01120000, 0x01140005, 0x01150004, 0x08AA0000],
             rate: 1000,
             debounce: 4,
             lod: 1,
@@ -159,170 +227,135 @@ impl Default for Settings {
             motion_sync: true,
             efficiency: false,
             sleep_min: 10,
-            macros: (1..=10).map(|i| Macro {
-                id: i, name: format!("宏 {}", i), slot: i as u8 - 1, actions: Vec::new(),
-            }).collect(),
+            macros: (1..=10)
+                .map(|i| Macro { id: i, name: format!("宏 {}", i), slot: i as u8 - 1, actions: Vec::new() })
+                .collect(),
         }
     }
-}
-
-impl Settings {
-    pub fn dpi_for(&self, idx: usize) -> u16 { self.dpi[idx.min(4)] }
 }
 
 // ---------- persistence (INI, %APPDATA%\AZZOR\settings.ini) ----------
-pub fn app_dir() -> String {
-    unsafe {
-        let mut buf = [0u16; 512];
-        let n = GetEnvironmentVariableW(wide("APPDATA").as_ptr(), buf.as_mut_ptr(), 512);
-        let base = if n == 0 { ".".to_string() } else { String::from_utf16_lossy(&buf[..n as usize]) };
-        format!("{}\\AZZOR", base)
-    }
-}
 
-pub fn ensure_dir(p: &str) {
-    unsafe {
-        let a = GetFileAttributesW(wide(p).as_ptr());
-        if a == 0xFFFFFFFF { CreateDirectoryW(wide(p).as_ptr(), core::ptr::null_mut()); }
-    }
-}
-
-fn file_path() -> String { format!("{}\\settings.ini", app_dir()) }
-
-pub fn write_text(path: &str, data: &str) -> bool {
-    unsafe {
-        let h = CreateFileW(wide(path).as_ptr(), GENERIC_WRITE, 0, core::ptr::null_mut(), 2, 0, core::ptr::null_mut());
-        if h == INVALID_HANDLE_VALUE { return false; }
-        let mut written = 0u32;
-        let bytes = data.as_bytes();
-        let ok = WriteFile(h, bytes.as_ptr() as *const c_void, bytes.len() as u32, &mut written, core::ptr::null_mut()) != 0;
-        CloseHandle(h);
-        ok
-    }
-}
-
-pub fn read_text(path: &str) -> Option<String> {
-    unsafe {
-        let h = CreateFileW(wide(path).as_ptr(), GENERIC_READ, 1, core::ptr::null_mut(), OPEN_EXISTING, 0, core::ptr::null_mut());
-        if h == INVALID_HANDLE_VALUE { return None; }
-        let mut out = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            let mut got = 0u32;
-            if ReadFile(h, buf.as_mut_ptr() as *mut c_void, 4096, &mut got, core::ptr::null_mut()) == 0 { break; }
-            if got == 0 { break; }
-            out.extend_from_slice(&buf[..got as usize]);
-        }
-        CloseHandle(h);
-        Some(String::from_utf8_lossy(&out).to_string())
-    }
+fn settings_path() -> String {
+    format!("{}\\{}", fileio::app_data_dir(APP_NAME), SETTINGS_FILE)
 }
 
 pub fn save(s: &Settings) {
-    ensure_dir(&app_dir());
-    let mut o = String::new();
-    o.push_str("[dpi]\n");
-    o.push_str(&format!("count={}\nactive={}\n", s.dpi_count, s.dpi_active));
+    fileio::ensure_dir(&fileio::app_data_dir(APP_NAME));
+    let mut ini = Ini::new();
+    ini.set("dpi", "count", s.dpi_count.to_string());
+    ini.set("dpi", "active", s.dpi_active.to_string());
     for i in 0..5 {
-        o.push_str(&format!("stage{}={},{},{},{}\n", i, s.dpi[i], s.dpi_colors[i][0], s.dpi_colors[i][1], s.dpi_colors[i][2]));
+        let c = s.dpi_colors[i];
+        ini.set("dpi", &format!("stage{}", i), format!("{},{},{},{}", s.dpi[i], c[0], c[1], c[2]));
     }
-    o.push_str(&format!("coloron={}\n", s.dpi_color_on as u8));
-    o.push_str("[led]\n");
-    o.push_str(&format!("effect={}\nbright={}\nspeed={}\ncolor={},{},{}\nsecondary={},{},{}\nlogo={}\nside={}\n",
-        s.led_effect, s.led_bright, s.led_speed, s.led_color[0], s.led_color[1], s.led_color[2],
-        s.led_secondary[0], s.led_secondary[1], s.led_secondary[2], s.zone_logo as u8, s.zone_side as u8));
-    o.push_str("[keys]\n");
-    for i in 0..6 { o.push_str(&format!("k{}={}\n", i, s.keys[i])); }
-    o.push_str("[device]\n");
-    o.push_str(&format!("rate={}\ndebounce={}\nlod={}\nripple={}\nsnap={}\nsync={}\nefficiency={}\nsleep={}\n",
-        s.rate, s.debounce, s.lod, s.ripple as u8, s.angle_snap as u8, s.motion_sync as u8, s.efficiency as u8, s.sleep_min));
-    o.push_str("[macros]\n");
-    o.push_str(&format!("count={}\n", s.macros.len()));
+    ini.set("dpi", "coloron", (s.dpi_color_on as u8).to_string());
+    ini.set("led", "effect", s.led_effect.to_string());
+    ini.set("led", "bright", s.led_bright.to_string());
+    ini.set("led", "speed", s.led_speed.to_string());
+    ini.set("led", "color", join_rgb(s.led_color));
+    ini.set("led", "secondary", join_rgb(s.led_secondary));
+    ini.set("led", "logo", (s.zone_logo as u8).to_string());
+    ini.set("led", "side", (s.zone_side as u8).to_string());
+    for (i, key) in s.keys.iter().enumerate() {
+        ini.set("keys", &format!("k{}", i), key.to_string());
+    }
+    ini.set("device", "rate", s.rate.to_string());
+    ini.set("device", "debounce", s.debounce.to_string());
+    ini.set("device", "lod", s.lod.to_string());
+    ini.set("device", "ripple", (s.ripple as u8).to_string());
+    ini.set("device", "snap", (s.angle_snap as u8).to_string());
+    ini.set("device", "sync", (s.motion_sync as u8).to_string());
+    ini.set("device", "efficiency", (s.efficiency as u8).to_string());
+    ini.set("device", "sleep", s.sleep_min.to_string());
+    ini.set("macros", "count", s.macros.len().to_string());
     for (i, m) in s.macros.iter().enumerate() {
-        o.push_str(&format!("m{}id={}\nm{}name={}\nm{}slot={}\n", i, m.id, i, m.name, i, m.slot));
-        let acts: Vec<String> = m.actions.iter().map(|a| format!("{}:{}:{}:{}", a.kind as u8, a.code, a.delay, a.vk_name.replace(':', " "))).collect();
-        o.push_str(&format!("m{}acts={}\n", i, acts.join("|")));
+        ini.set("macros", &format!("m{}id", i), m.id.to_string());
+        ini.set("macros", &format!("m{}name", i), m.name.clone());
+        ini.set("macros", &format!("m{}slot", i), m.slot.to_string());
+        let acts: Vec<String> = m
+            .actions
+            .iter()
+            .map(|a| format!("{}:{}:{}:{}", a.kind as u8, a.code, a.delay, a.vk_name.replace(':', " ")))
+            .collect();
+        ini.set("macros", &format!("m{}acts", i), acts.join("|"));
     }
-    write_text(&file_path(), &o);
+    fileio::write_text(&settings_path(), &ini.render());
 }
 
-fn parse_map(txt: &str) -> Vec<(String, String)> {
-    let mut v = Vec::new();
-    for line in txt.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('[') || line.starts_with(';') { continue; }
-        if let Some(eq) = line.find('=') {
-            v.push((line[..eq].trim().to_lowercase(), line[eq + 1..].trim().to_string()));
+fn join_rgb(c: [u8; 3]) -> String {
+    format!("{},{},{}", c[0], c[1], c[2])
+}
+
+fn parse_actions(v: &str) -> Vec<Action> {
+    let mut acts = Vec::new();
+    for part in v.split('|') {
+        let f: Vec<&str> = part.split(':').collect();
+        if f.len() >= 4 {
+            acts.push(Action {
+                kind: ActKind::from_u8(f[0].parse::<u8>().unwrap_or(4)),
+                code: f[1].parse().unwrap_or(0),
+                delay: f[2].parse().unwrap_or(0),
+                vk_name: f[3].to_string(),
+            });
         }
     }
-    v
-}
-fn get<'a>(m: &'a [(String, String)], k: &str) -> Option<&'a str> {
-    m.iter().find(|(a, _)| a == k).map(|(_, b)| b.as_str())
-}
-fn num(m: &[(String, String)], k: &str, d: i64) -> i64 {
-    get(m, k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d)
-}
-fn triple(m: &[(String, String)], k: &str, d: [u8; 3]) -> [u8; 3] {
-    if let Some(v) = get(m, k) {
-        let p: Vec<u8> = v.split(',').filter_map(|s| s.trim().parse::<u8>().ok()).collect();
-        if p.len() == 3 { return [p[0], p[1], p[2]]; }
-    }
-    d
+    acts
 }
 
 pub fn load() -> Settings {
     let mut s = Settings::default();
-    let txt = match read_text(&file_path()) { Some(t) => t, None => return s };
-    let m = parse_map(&txt);
-    s.dpi_count = num(&m, "count", 5) as u8;
-    s.dpi_active = num(&m, "active", 1) as u8;
+    let txt = match fileio::read_text(&settings_path()) {
+        Some(t) => t,
+        None => return s,
+    };
+    let ini = Ini::parse(&txt);
+    s.dpi_count = ini.num("dpi", "count", 5) as u8;
+    s.dpi_active = ini.num("dpi", "active", 1) as u8;
     for i in 0..5 {
-        if let Some(v) = get(&m, &format!("stage{}", i)) {
-            let p: Vec<u16> = v.split(',').filter_map(|x| x.trim().parse::<u16>().ok()).collect();
-            if p.len() >= 1 { s.dpi[i] = p[0]; }
-            if p.len() >= 4 { s.dpi_colors[i] = [p[1] as u8, p[2] as u8, p[3] as u8]; }
+        if let Some(v) = ini.get("dpi", &format!("stage{}", i)) {
+            let p = parse_u16_list(v);
+            if !p.is_empty() {
+                s.dpi[i] = p[0];
+            }
+            if p.len() >= 4 {
+                s.dpi_colors[i] = [p[1] as u8, p[2] as u8, p[3] as u8];
+            }
         }
     }
-    s.dpi_color_on = num(&m, "coloron", 1) != 0;
-    s.led_effect = num(&m, "effect", 1) as u8;
-    s.led_bright = num(&m, "bright", 8) as u8;
-    s.led_speed = num(&m, "speed", 3) as u8;
-    s.led_color = triple(&m, "color", [0, 169, 224]);
-    s.led_secondary = triple(&m, "secondary", [140, 60, 255]);
-    s.zone_logo = num(&m, "logo", 1) != 0;
-    s.zone_side = num(&m, "side", 1) != 0;
-    for i in 0..6 {
-        if let Some(v) = get(&m, &format!("k{}", i)) { if let Ok(x) = v.parse::<u32>() { s.keys[i] = x; } }
+    s.dpi_color_on = ini.num("dpi", "coloron", 1) != 0;
+    s.led_effect = ini.num("led", "effect", 1) as u8;
+    s.led_bright = ini.num("led", "bright", 8) as u8;
+    s.led_speed = ini.num("led", "speed", 3) as u8;
+    s.led_color = ini.color("led", "color", [0, 169, 224]);
+    s.led_secondary = ini.color("led", "secondary", [140, 60, 255]);
+    s.zone_logo = ini.num("led", "logo", 1) != 0;
+    s.zone_side = ini.num("led", "side", 1) != 0;
+    for (i, slot) in s.keys.iter_mut().enumerate() {
+        if let Some(x) = ini.get("keys", &format!("k{}", i)).and_then(|v| v.parse::<u32>().ok()) {
+            *slot = x;
+        }
     }
-    s.rate = num(&m, "rate", 1000) as u16;
-    s.debounce = num(&m, "debounce", 4) as u8;
-    s.lod = num(&m, "lod", 1) as u8;
-    s.ripple = num(&m, "ripple", 1) != 0;
-    s.angle_snap = num(&m, "snap", 1) != 0;
-    s.motion_sync = num(&m, "sync", 1) != 0;
-    s.efficiency = num(&m, "efficiency", 0) != 0;
-    s.sleep_min = num(&m, "sleep", 10) as u8;
-    let mc = num(&m, "count", 4) as usize;
+    s.rate = ini.num("device", "rate", 1000) as u16;
+    s.debounce = ini.num("device", "debounce", 4) as u8;
+    s.lod = ini.num("device", "lod", 1) as u8;
+    s.ripple = ini.num("device", "ripple", 1) != 0;
+    s.angle_snap = ini.num("device", "snap", 1) != 0;
+    s.motion_sync = ini.num("device", "sync", 1) != 0;
+    s.efficiency = ini.num("device", "efficiency", 0) != 0;
+    s.sleep_min = ini.num("device", "sleep", 10) as u8;
+    let mc = ini.num("macros", "count", 4) as usize;
     if mc > 0 {
         let mut ms: Vec<Macro> = Vec::new();
         for i in 0..mc.min(10) {
-            let id = num(&m, &format!("m{}id", i), i as i64 + 1) as u16;
-            let name = get(&m, &format!("m{}name", i)).unwrap_or("宏").to_string();
-            let slot = num(&m, &format!("m{}slot", i), i as i64) as u8;
-            let mut acts = Vec::new();
-            if let Some(v) = get(&m, &format!("m{}acts", i)) {
-                for part in v.split('|') {
-                    let f: Vec<&str> = part.split(':').collect();
-                    if f.len() >= 4 {
-                        let kind = match f[0].parse::<u8>().unwrap_or(0) {
-                            0 => ActKind::KeyDown, 1 => ActKind::KeyUp, 2 => ActKind::MouseDown, 3 => ActKind::MouseUp, _ => ActKind::Delay,
-                        };
-                        acts.push(Action { kind, code: f[1].parse().unwrap_or(0), delay: f[2].parse().unwrap_or(0), vk_name: f[3].to_string() });
-                    }
-                }
-            }
-            ms.push(Macro { id, name, slot, actions: acts });
+            let id = ini.num("macros", &format!("m{}id", i), i as i64 + 1) as u16;
+            let name = ini.get("macros", &format!("m{}name", i)).unwrap_or("宏").to_string();
+            let slot = ini.num("macros", &format!("m{}slot", i), i as i64) as u8;
+            let actions = ini
+                .get("macros", &format!("m{}acts", i))
+                .map(parse_actions)
+                .unwrap_or_default();
+            ms.push(Macro { id, name, slot, actions });
         }
         s.macros = ms;
     }

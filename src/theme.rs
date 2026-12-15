@@ -1,4 +1,6 @@
-use crate::sys::rgb;
+//! Dark colour palette used by every screen.
+
+use crate::util::rgb;
 
 pub struct Theme {
     pub bg: u32,
@@ -16,7 +18,6 @@ pub struct Theme {
     pub ok: u32,
     pub warn: u32,
     pub danger: u32,
-    pub shadow: u32,
 }
 
 impl Theme {
@@ -37,7 +38,6 @@ impl Theme {
             ok: rgb(46, 204, 143),
             warn: rgb(240, 180, 60),
             danger: rgb(235, 90, 96),
-            shadow: rgb(5, 6, 9),
         }
     }
 }

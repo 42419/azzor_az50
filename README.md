@@ -35,15 +35,40 @@
 
 ## 从源码构建
 
+**Windows（推荐，与 CI 相同）：**
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+cargo build --release --target x86_64-pc-windows-msvc
+# 产物：target\x86_64-pc-windows-msvc\release\AZZOR.exe
+```
+
+**Linux 交叉编译（wine 下验证用）：**
+
 ```bash
-# 需要 rustup + x86_64-pc-windows-gnu target + mingw-w64 链接器
 rustup target add x86_64-pc-windows-gnu
 sudo apt install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64   # Debian/Ubuntu
 cargo build --release
 # 产物：target/x86_64-pc-windows-gnu/release/AZZOR.exe
 ```
 
-`build.rs` 会用 `windres` 把 `app.rc`（图标 + 版本信息）链进 exe；没有 windres 时自动跳过，不影响功能。
+`build.rs` 按目标自动选择资源编译器：MSVC 用 `rc.exe`（`.res` 直接交给链接器），GNU 用 `windres`（COFF 对象）；工具缺失时跳过资源，不影响功能。
+
+**质量检查：**
+
+```bash
+cargo clippy --release -- -D warnings   # 0 警告
+AZZOR_SELFTEST=1 ./target/x86_64-pc-windows-msvc/release/AZZOR.exe   # 58 项自检
+```
+
+## 代码规范与质量门禁
+
+* `cargo build --release` 与 `cargo clippy --release -- -D warnings` 均为 **0 警告**；CI 中构建和 clippy 都以 `-D warnings` 强制。
+* 分层清晰：`sys.rs` 只放 Win32 FFI；`hid.rs/device.rs` 负责传输与协议；`model.rs` 负责数据模型；`ui/` 负责界面。
+* 可复用工具独立成模块：`util.rs`（颜色混合/RGB 通道常量/十六进制色值）、`ini.rs`（带分区的 INI 读写）、`fileio.rs`（`%APPDATA%` 文本文件）。
+* 界面公共控件全部收拢在 `ui/widgets.rs`（按钮、选项、滑块、开关、RGB 通道滑块、滚动区域），六个页面各自一个文件，只描述布局。
+* 协议编码全部是纯函数（`Link::dpi_payload` 等），`selftest.rs` 无需硬件即可逐字节校验，并用合成点击驱动真实界面走一遍。
+* 数字格式化不再依赖浮点 `{:.*}`（以前会因此拉入 128 位软除法 `__udivti3`），回报间隔用整数运算显示。
 
 ## 逆向得到的协议（供参考/排错）
 
@@ -104,19 +129,31 @@ cargo build --release
 ```
 azzor/
 ├─ Cargo.toml          # 零依赖，opt-level=z + LTO + panic=abort + strip
-├─ build.rs            # windres 编译 app.rc（图标/版本号）
+├─ build.rs            # 按目标用 rc.exe / windres 编译 app.rc（图标/版本号）
 ├─ app.rc / icon.ico   # 资源
+├─ .github/workflows/build.yml  # CI：clippy -D warnings → 构建 -D warnings → 自检 → 上传 exe 与日志
 ├─ src/
-│  ├─ main.rs          # 窗口、消息循环、双缓冲、定时器
-│  ├─ ui.rs            # 全部界面（即时模式，6 页）
-│  ├─ draw.rs          # GDI 绘图封装（圆角/渐变/文字/发光/矢量）
-│  ├─ theme.rs         # 深色主题色板
+│  ├─ main.rs          # 入口：AZZOR_SELFTEST=1 跑自检，否则启动窗口
+│  ├─ window.rs        # 窗口注册、消息循环、双缓冲绘制、定时器、鼠标/键盘消息
 │  ├─ sys.rs           # 手写 Win32 FFI（无 windows crate）
+│  ├─ draw.rs          # GDI 绘图封装（Canvas / Rect / Fonts）
+│  ├─ util.rs          # 颜色运算、RGB 通道常量、色值格式化
+│  ├─ theme.rs         # 深色主题色板
+│  ├─ ini.rs           # 带分区的 INI 读写（避免同名 key 跨分区冲突）
+│  ├─ fileio.rs        # %APPDATA% 文本文件读写
 │  ├─ hid.rs           # 设备枚举 + 双通道传输 + 握手
-│  ├─ device.rs        # 命令封装 / 应用全部设置
-│  ├─ model.rs         # 设置模型、功能表、INI 持久化
+│  ├─ device.rs        # 协议编码 / 命令封装 / 应用全部设置
+│  ├─ model.rs         # 设置模型、功能表、持久化
 │  ├─ png.rs           # 自带 DEFLATE + PNG 解码（用于内嵌产品图）
-│  ├─ bitmap.rs        # DIB + AlphaBlend
-│  └─ assets/mouse.png # 内嵌鼠标渲染图（源自原版 thumbnail.png，2x 重采样）
-└─ preview/            # 仅开发用：Linux 端 SVG 渲染后端，用来检查排版
+│  ├─ bitmap.rs        # DIB + 软件重采样 + AlphaBlend
+│  ├─ selftest.rs      # 无窗口自检（58 项）
+│  ├─ assets/mouse.png # 内嵌鼠标渲染图（源自原版 thumbnail.png，2x 重采样）
+│  └─ ui/
+│     ├─ mod.rs        # App 状态、布局常量、两栏分列、页面调度
+│     ├─ widgets.rs    # 按钮 / 选项 / 滑块 / 开关 / RGB 滑块 / 滚动条
+│     ├─ chrome.rs     # 侧栏导航、标题栏、Toast、恢复默认对话框
+│     ├─ mouse_view.rs # 鼠标预览与按键热区
+│     ├─ page_device.rs / page_dpi.rs / page_lighting.rs
+│     └─ page_buttons.rs / page_macros.rs / page_advanced.rs
+└─ preview/            # 仅开发用：Linux 端 SVG 渲染后端（不参与构建）
 ```

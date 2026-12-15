@@ -54,9 +54,9 @@ impl Huff {
             count[l as usize] += 1;
         }
         let mut left: i32 = 1;
-        for len in 1..16 {
+        for &c in count.iter().skip(1) {
             left <<= 1;
-            left -= count[len] as i32;
+            left -= c as i32;
             if left < 0 {
                 return None;
             }
@@ -126,7 +126,7 @@ fn codes(br: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> bool {
             }
             let len = LBASE[s] as usize + br.get(LEXT[s] as u32) as usize;
             let ds = dist.decode(br);
-            if ds < 0 || ds >= 30 {
+            if !(0..30).contains(&ds) {
                 return false;
             }
             let d = DBASE[ds as usize] as usize + br.get(DEXT[ds as usize] as u32) as usize;
@@ -150,7 +150,7 @@ fn inflate(src: &[u8], out: &mut Vec<u8>, hint: usize) -> bool {
     }
     let cmf = src[0];
     let flg = src[1];
-    if cmf & 0x0F != 8 || ((cmf as u16) << 8 | flg as u16) % 31 != 0 {
+    if cmf & 0x0F != 8 || !(((cmf as u16) << 8 | flg as u16).is_multiple_of(31)) {
         return false;
     }
     let mut br = Bits::new(&src[2..]);
@@ -358,19 +358,4 @@ pub fn decode(png: &[u8]) -> Option<Image> {
         px.push((a << 24) | (pr << 16) | (pg << 8) | pb);
     }
     Some(Image { w, h, px })
-}
-/// Debug helper: return the raw (still filtered) scanline data.
-pub fn debug_raw(png: &[u8]) -> Option<Vec<u8>> {
-    let mut p = 8;
-    let mut idat = Vec::new();
-    while p + 8 <= png.len() {
-        let len = be32(&png[p..]) as usize;
-        let typ = &png[p + 4..p + 8];
-        let body = &png[p + 8..(p + 8 + len).min(png.len())];
-        if typ == b"IDAT" { idat.extend_from_slice(body); }
-        if typ == b"IEND" { break; }
-        p += 12 + len;
-    }
-    let mut raw = Vec::new();
-    if inflate(&idat, &mut raw, 1024) { Some(raw) } else { None }
 }
