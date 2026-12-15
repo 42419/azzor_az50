@@ -26,6 +26,13 @@ jobs:
           RUSTFLAGS: -D warnings
         run: cargo build --release --target x86_64-pc-windows-msvc --verbose
 
+      - name: Verify embedded resources
+        shell: pwsh
+        run: |
+          $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo(".\target\x86_64-pc-windows-msvc\release\AZZOR.exe")
+          Write-Host "ProductName: $($vi.ProductName) | FileDescription: $($vi.FileDescription)"
+          if ($vi.ProductName -ne "AZZOR AZ50 Control Center") { throw "version resource missing or garbled" }
+
       - name: Self-test (headless UI + protocol encoders)
         shell: pwsh
         run: |

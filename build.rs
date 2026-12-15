@@ -38,16 +38,29 @@ fn build_msvc(out: &Path, manifest: &Path) -> Option<PathBuf> {
     let rc_file = out.join("app_msvc.rc");
     std::fs::write(&rc_file, format!("#pragma code_page(65001)\n{}", patched)).ok()?;
 
-    Command::new(&rc)
+    match Command::new(&rc)
         .arg("/nologo")
         .arg("/fo")
         .arg(&res)
         .arg(&rc_file)
-        .stdout(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-        .then_some(res)
+        .output()
+    {
+        Ok(out) if out.status.success() && res.is_file() => Some(res),
+        Ok(out) => {
+            println!(
+                "cargo:warning=rc.exe ({}) exited {}: {} {}",
+                rc.display(),
+                out.status,
+                String::from_utf8_lossy(&out.stdout).trim(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            None
+        }
+        Err(e) => {
+            println!("cargo:warning=failed to run rc.exe ({}): {e}", rc.display());
+            None
+        }
+    }
 }
 
 fn build_gnu(out: &Path) -> Option<PathBuf> {
