@@ -5,7 +5,7 @@
 
 | | 原版 | 本版 |
 |---|---|---|
-| 体积 | 2.28 MB | **0.69 MB** |
+| 体积 | 2.28 MB | **0.55 MB**（576,000 字节，MSVC 发布构建） |
 | 依赖 | MFC / GDI+ / 一堆 DLL | 仅系统 DLL（user32/gdi32/msimg32/hid/setupapi/dwmapi） |
 | 运行内存 | MFC + GDI+ 全量加载 | 仅一张位图 + 一块后台缓冲 |
 | 安装 | 需整个目录 + images + device 配置 | 单文件，绿色免安装 |
