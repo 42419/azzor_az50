@@ -88,9 +88,19 @@ impl DeviceClient {
             .name("azzor-device".into())
             .spawn(move || Worker::new(worker_shared).run(rx));
         if let Err(err) = spawned {
-            lock(&shared).error = format!("设备线程启动失败: {err}");
+            let mut guard = lock(&shared);
+            guard.error = format!("设备线程启动失败: {err}");
+            guard.revision = 1;
         }
         DeviceClient { tx, shared }
+    }
+
+    fn send(&self, req: DeviceRequest) {
+        if self.tx.send(req).is_err() {
+            let mut guard = lock(&self.shared);
+            guard.error = "设备线程已停止，请重新启动程序".into();
+            guard.revision += 1;
+        }
     }
 
     pub fn revision(&self) -> u64 {
@@ -102,19 +112,19 @@ impl DeviceClient {
     }
 
     pub fn connect(&self) {
-        let _ = self.tx.send(DeviceRequest::Connect);
+        self.send(DeviceRequest::Connect);
     }
 
     pub fn refresh(&self) {
-        let _ = self.tx.send(DeviceRequest::Refresh);
+        self.send(DeviceRequest::Refresh);
     }
 
     pub fn apply(&self, item: SettingItem, settings: Settings) {
-        let _ = self.tx.send(DeviceRequest::Apply { item, settings });
+        self.send(DeviceRequest::Apply { item, settings });
     }
 
     pub fn reset(&self, settings: Settings) {
-        let _ = self.tx.send(DeviceRequest::Reset { settings });
+        self.send(DeviceRequest::Reset { settings });
     }
 }
 
