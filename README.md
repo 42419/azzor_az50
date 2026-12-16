@@ -136,7 +136,7 @@ azzor/
 │  ├─ status.rs                # 共享状态模型 Info / Transport 与 0x30 应答解析
 │  ├─ service.rs               # 独占 HID 的后台 worker：自动连接/2s 轮询/3s 重连/请求队列/事件快照
 │  ├─ model.rs                 # 设置模型、SettingItem、DPI 硬件码、按键功能表、INI 持久化（含 v1→v2 迁移）
-│  ├─ selftest.rs              # 131 项无硬件自检（协议编码/DPI 硬件码/状态解析/持久化/主题/HID 布局）
+│  ├─ selftest.rs              # 145 项无硬件自检（协议编码/DPI 硬件码/状态解析/持久化/主题/HID 布局）
 │  ├─ ini.rs / fileio.rs / util.rs / png.rs / asset.rs
 │  ├─ sys.rs                   # 极简 Win32 FFI（user32/kernel32/hid/setupapi）
 │  └─ ui/
@@ -154,6 +154,6 @@ azzor/
 
 ## 已知边界
 
-* 协议字节布局来自对原版 `CBMouse.exe` 的逐指令反汇编，并由 131 项无硬件自检与 Windows CI 回归。HID 枚举已改为与原版一致的全量枚举 + x64 正确布局；若真机仍无法连接，请打开程序内「通信日志」查看枚举到的 HID 接口与失败原因。
+* 协议字节布局来自对原版 `CBMouse.exe` 的逐指令反汇编，并由 145 项无硬件自检与 Windows CI 回归。HID 枚举已改为与原版一致的全量枚举 + x64 正确布局；若真机仍无法连接，请打开程序内「通信日志」查看枚举到的 HID 接口与失败原因。
 * 宏的 680 字节缓冲布局（48 字节头 + 158×4 字节动作记录）沿用前期逆向推断；`0x0E` 的发送方式（`[bufferID]` 前缀 + 26 字节分包）已与原版 `SetMacro` / `AccessData` 对齐。
 * 原版灯效模式编号到界面文案的映射（`effect → nMode`）按模式分支顺序对应；`MS.ini` 的 `light` 字段在默认配置中为 0/1，本版用「非关闭模式 = 1」下发。
