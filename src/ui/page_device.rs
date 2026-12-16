@@ -124,6 +124,7 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                             let st2 = st;
                             let rt2 = rt;
                             let dev2_connected = dev.connected;
+                            let sensor_text = format!("AZ50 / 传感器 {}", dev.sensor_label());
                             row()
                                 .modifier(Modifier::new().fill_max_width())
                                 .children(move || {
@@ -135,11 +136,7 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                             row()
                                 .modifier(Modifier::new().fill_max_width())
                                 .children(move || {
-                                    stat_card(
-                                        "固件".into(),
-                                        firmware.clone(),
-                                        "AZ50 / 传感器 0x3311".into(),
-                                    );
+                                    stat_card("固件".into(), firmware.clone(), sensor_text.clone());
                                     spacer().modifier(Modifier::new().width(Dp(12.0)));
                                     stat_card(
                                         "当前 DPI".into(),
@@ -150,7 +147,7 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                             spacer().modifier(Modifier::new().height(Dp(12.0)));
                             section()
                                 .title("当前配置")
-                                .subtitle("修改后点击右上角「应用到鼠标」写入设备并保存")
+                                .subtitle("修改任意项后 1 秒自动下发该项，并保存到本机")
                                 .child(move || {
                                     let customized = s
                                         .keys
@@ -181,7 +178,13 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                                         .children(move || {
                                             button()
                                                 .filled()
-                                                .on_click(move || connect(st2, rt2))
+                                                .on_click(move || {
+                                                    if dev2_connected {
+                                                        refresh(st2, rt2)
+                                                    } else {
+                                                        connect(st2, rt2)
+                                                    }
+                                                })
                                                 .child(move || {
                                                     let label = if dev2_connected {
                                                         "重新读取"

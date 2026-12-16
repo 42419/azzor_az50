@@ -109,9 +109,19 @@ pub fn page_buttons(st: State<UiState>) {
                                                                     ))
                                                                     .selected(key == id)
                                                                     .on_click(move || {
-                                                                        st1.with_mut(|u| {
-                                                                            u.s.keys[sel] = id
-                                                                        })
+                                                                        edit_setting(
+                                                                            st1,
+                                                                            SettingItem::Key(
+                                                                                sel as u8,
+                                                                            ),
+                                                                            move |s| {
+                                                                                if s.keys[sel] != id
+                                                                                {
+                                                                                    s.keys[sel] =
+                                                                                        id;
+                                                                                }
+                                                                            },
+                                                                        );
                                                                     });
                                                             }
                                                             return;
@@ -125,9 +135,15 @@ pub fn page_buttons(st: State<UiState>) {
                                                                 .filter(f.name)
                                                                 .selected(key == id)
                                                                 .on_click(move || {
-                                                                    st1.with_mut(|u| {
-                                                                        u.s.keys[sel] = id
-                                                                    })
+                                                                    edit_setting(
+                                                                        st1,
+                                                                        SettingItem::Key(sel as u8),
+                                                                        move |s| {
+                                                                            if s.keys[sel] != id {
+                                                                                s.keys[sel] = id;
+                                                                            }
+                                                                        },
+                                                                    );
                                                                 });
                                                         }
                                                     });

@@ -169,21 +169,64 @@ impl Link {
         ok
     }
 
+    /// Applies exactly one logical setting group using only its wire command.
+    pub fn apply_item(&mut self, item: SettingItem, s: &Settings) -> bool {
+        match item {
+            SettingItem::Dpi => self.set_dpi(s),
+            SettingItem::DpiColors => self.set_dpi_colors(s),
+            SettingItem::Led => self.set_led(s),
+            SettingItem::Key(i) => match s.keys.get(i as usize) {
+                Some(&func) => self.set_key(i, func, &s.macros),
+                None => false,
+            },
+            SettingItem::Macro(i) => match s.macros.get(i as usize) {
+                Some(m) => self.write_macro(m),
+                None => false,
+            },
+            SettingItem::Rate => self.set_rate(s.rate),
+            SettingItem::Debounce => self.set_debounce(s.debounce),
+            SettingItem::Lod => self.set_lod(s.lod),
+            SettingItem::Ripple => self.set_bool(0x10, s.ripple, "涟漪"),
+            SettingItem::AngleSnap => self.set_bool(0x11, s.angle_snap, "直线修正"),
+            SettingItem::MotionSync => self.set_bool(0x12, s.motion_sync, "运动同步"),
+            SettingItem::Efficiency => self.set_bool(0x13, s.efficiency, "省电模式"),
+            SettingItem::Sleep => self.set_sleep(s.sleep_min, s.light_off_move),
+            SettingItem::Wakeup => self.set_wakeup(s.wakeup),
+        }
+    }
+
+    /// Sensor id reported by the device, defaulting to the AZ50's stock 0x3311.
+    pub fn sensor_id(&self) -> u16 {
+        self.info
+            .as_ref()
+            .map(|i| i.sensor)
+            .filter(|&s| s != 0)
+            .unwrap_or(SENSOR_DEFAULT)
+    }
+
     pub fn dpi_payload(s: &Settings) -> Vec<u8> {
+        Self::dpi_payload_for(s, SENSOR_DEFAULT)
+    }
+
+    /// Command `0x05` payload: `[active<<4 | count, mask, code0..code4]`.
+    /// Each stage carries the sensor lookup code, never the raw DPI number.
+    pub fn dpi_payload_for(s: &Settings, sensor: u16) -> Vec<u8> {
         let n = s.dpi_count.clamp(1, 5);
+        let active = s.dpi_active.min(n - 1);
         let mut p = vec![0u8; 18];
-        p[0] = ((s.dpi_active + 1).min(n) << 4) | (n & 0x0F);
+        p[0] = ((active + 1) << 4) | (n & 0x0F);
         p[1] = if n >= 8 { 0xFF } else { (1u16 << n) as u8 - 1 };
         for i in 0..n as usize {
-            let v = s.dpi[i].clamp(DPI_MIN, DPI_MAX);
-            p[2 + i * 2] = (v & 0xFF) as u8;
-            p[2 + i * 2 + 1] = (v >> 8) as u8;
+            let code = dpi_hw_code_for(sensor, s.dpi[i]);
+            p[2 + i * 2] = (code & 0xFF) as u8;
+            p[2 + i * 2 + 1] = (code >> 8) as u8;
         }
         p
     }
 
     pub fn set_dpi(&mut self, s: &Settings) -> bool {
-        let p = Self::dpi_payload(s);
+        let sensor = self.sensor_id();
+        let p = Self::dpi_payload_for(s, sensor);
         self.cmd("DPI", 0x05, 1, 0, &p)
     }
 
@@ -202,9 +245,6 @@ impl Link {
     }
 
     pub fn set_dpi_colors(&mut self, s: &Settings) -> bool {
-        if !s.dpi_color_on {
-            return true;
-        }
         let p = Self::dpi_color_payload(s);
         self.cmd("DPI 颜色", 0x06, 1, 0, &p)
     }

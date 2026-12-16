@@ -7,6 +7,7 @@
 //!
 //! `handshake` probes both and keeps whichever answers the identify command.
 
+use crate::status::parse_info;
 use crate::sys::*;
 use core::ffi::c_void;
 use core::ptr;
@@ -32,11 +33,7 @@ pub const DETAIL_CBSIZE: u32 = if cfg!(target_pointer_width = "64") {
     6
 };
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Transport {
-    Feature,
-    Interrupt,
-}
+pub use crate::status::{Info, Transport};
 
 /// One HID interface found during enumeration, with the caps the stock tool
 /// logs (`id=vid_pid, ug=usagePage_usage, F/I/O lengths`).
@@ -91,18 +88,6 @@ pub struct Device {
     pub transport: Transport,
     seq: u8,
     ev: HANDLE,
-}
-
-/// Device status parsed from the identify reply.
-#[derive(Default, Clone)]
-pub struct Info {
-    pub identify: [u8; 4],
-    pub fw: u16,
-    pub power: u8,
-    /// Raw status byte from the identify reply (p[12] of the payload).
-    pub charging: u8,
-    /// True while the mouse reports itself online (payload byte 14).
-    pub online: bool,
 }
 
 impl Device {
@@ -434,26 +419,6 @@ impl Device {
             .ok()
             .and_then(|p| parse_info(&p))
     }
-}
-
-/// Decodes the 0x30 identify / status reply.
-///
-/// Layout verified against `CDevSprime::GetDeviceInfo` / `GetPower` /
-/// `GetOnline`: `[0..4]` identify, `[4..6]` firmware (little endian),
-/// `[11]` battery percent, `[12]` status byte, `[14]` online flag.
-fn parse_info(p: &[u8]) -> Option<Info> {
-    if p.len() < 15 {
-        return None;
-    }
-    let mut identify = [0u8; 4];
-    identify.copy_from_slice(&p[0..4]);
-    Some(Info {
-        identify,
-        fw: (p[5] as u16) << 8 | p[4] as u16,
-        power: p[11],
-        charging: p[12],
-        online: p[14] != 0,
-    })
 }
 
 fn read_wide_bounded(p: *const u16, max: usize) -> String {

@@ -7,7 +7,6 @@ use tessera_components::md3::chip::chip;
 use tessera_components::md3::modifier::ModifierExt as _;
 use tessera_components::md3::scrollable::ScrollableController;
 use tessera_components::md3::slider::{slider, SliderSize};
-use tessera_components::md3::switch::switch;
 use tessera_components::md3::text::text;
 use tessera_components::row::row;
 use tessera_components::spacer::spacer;
@@ -17,19 +16,20 @@ use tessera_ui::{remember, Color, Dp, Modifier, State};
 use super::state::*;
 use super::theme::{contrast_on, rgb};
 use super::widgets::section;
+use crate::model::{dpi_round, SettingItem, DPI_MAX, DPI_MIN};
 use crate::util::{hex, CHANNEL_LABELS};
 
-const DPI_LO: f32 = 200.0;
-const DPI_HI: f32 = 12000.0;
-
 fn to_frac(v: u16) -> f32 {
-    ((v as f32).clamp(DPI_LO, DPI_HI) - DPI_LO) / (DPI_HI - DPI_LO)
+    let lo = DPI_MIN as f32;
+    let hi = DPI_MAX as f32;
+    ((v as f32).clamp(lo, hi) - lo) / (hi - lo)
 }
 
 fn from_frac(x: f32) -> u16 {
-    let raw = DPI_LO + x.clamp(0.0, 1.0) * (DPI_HI - DPI_LO);
-    let stepped = (raw / 100.0).round() * 100.0;
-    (stepped as u16).clamp(200, 12000)
+    let lo = DPI_MIN as f32;
+    let hi = DPI_MAX as f32;
+    let raw = lo + x.clamp(0.0, 1.0) * (hi - lo);
+    dpi_round(raw.round() as u16)
 }
 
 pub fn page_dpi(st: State<UiState>) {
@@ -90,7 +90,11 @@ pub fn page_dpi(st: State<UiState>) {
                                             .modifier(Modifier::new().weight(1.0))
                                             .on_change(move |x| {
                                                 let v = from_frac(x);
-                                                st1.with_mut(|u| u.s.dpi[i] = v);
+                                                edit_setting(st1, SettingItem::Dpi, move |s| {
+                                                    if s.dpi[i] != v {
+                                                        s.dpi[i] = v;
+                                                    }
+                                                });
                                             });
                                         spacer().modifier(Modifier::new().width(Dp(14.0)));
                                         text(format!("{}", stage)).size(Dp(20.0));
@@ -105,9 +109,11 @@ pub fn page_dpi(st: State<UiState>) {
                                             .selected(active)
                                             .enabled(enabled)
                                             .on_click(move || {
-                                                if i < 5 {
-                                                    st2.with_mut(|u| u.s.dpi_active = i as u8)
-                                                }
+                                                edit_setting(st2, SettingItem::Dpi, move |s| {
+                                                    if s.dpi_active != i as u8 {
+                                                        s.dpi_active = i as u8;
+                                                    }
+                                                });
                                             });
                                     });
                             }
@@ -124,12 +130,14 @@ pub fn page_dpi(st: State<UiState>) {
                                             .filter(format!("{}", n))
                                             .selected(s.dpi_count == n)
                                             .on_click(move || {
-                                                st4.with_mut(|u| {
-                                                    u.s.dpi_count = n;
-                                                    if u.s.dpi_active >= n {
-                                                        u.s.dpi_active = n - 1;
+                                                edit_setting(st4, SettingItem::Dpi, move |s| {
+                                                    if s.dpi_count != n {
+                                                        s.dpi_count = n;
+                                                        if s.dpi_active >= n {
+                                                            s.dpi_active = n - 1;
+                                                        }
                                                     }
-                                                })
+                                                });
                                             });
                                     }
                                 });
@@ -166,11 +174,7 @@ pub fn page_dpi(st: State<UiState>) {
                                 .children(move || {
                                     text(format!("当前颜色 {}", hex(c))).size(Dp(14.0));
                                     spacer().modifier(Modifier::new().width(Dp(16.0)));
-                                    text("档位灯光颜色".to_string()).size(Dp(13.0));
-                                    spacer().modifier(Modifier::new().weight(1.0));
-                                    let st5 = st;
-                                    switch(s.dpi_color_on)
-                                        .on_toggle(move |v| st5.with_mut(|u| u.s.dpi_color_on = v));
+                                    text("切换档位时点亮对应颜色".to_string()).size(Dp(13.0));
                                 });
                             for ch in 0..3usize {
                                 let st6 = st;
@@ -185,11 +189,18 @@ pub fn page_dpi(st: State<UiState>) {
                                         spacer().modifier(Modifier::new().width(Dp(10.0)));
                                         slider(cur as f32 / 255.0)
                                             .size(SliderSize::Small)
-                                            .disabled(!s.dpi_color_on)
                                             .modifier(Modifier::new().weight(1.0))
                                             .on_change(move |x| {
                                                 let v = (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-                                                st6.with_mut(|u| u.s.dpi_colors[sel_color][ch] = v);
+                                                edit_setting(
+                                                    st6,
+                                                    SettingItem::DpiColors,
+                                                    move |s| {
+                                                        if s.dpi_colors[sel_color][ch] != v {
+                                                            s.dpi_colors[sel_color][ch] = v;
+                                                        }
+                                                    },
+                                                );
                                             });
                                         spacer().modifier(Modifier::new().width(Dp(10.0)));
                                         text(format!("{:>3}", cur)).size(Dp(13.0));

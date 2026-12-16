@@ -17,6 +17,8 @@ mod ini;
 mod model;
 mod png;
 mod selftest;
+mod service;
+mod status;
 mod sys;
 mod ui;
 mod util;

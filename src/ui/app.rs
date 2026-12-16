@@ -120,29 +120,42 @@ fn sidebar(st: State<UiState>, rt: State<Runtime>) {
                                         }
                                         .to_string()
                                     } else if dev.error.is_empty() {
-                                        "点击「连接设备」".to_string()
+                                        "正在等待设备…".to_string()
                                     } else {
                                         dev.error.clone()
                                     };
                                     text(sub).size(Dp(12.0));
                                     if dev.connected {
-                                        text(format!("电量 {}%", dev.battery)).size(Dp(12.0));
+                                        text(format!(
+                                            "电量 {}%{}",
+                                            dev.battery,
+                                            if dev.charging { " · 充电中" } else { "" }
+                                        ))
+                                        .size(Dp(12.0));
                                     }
                                     let st2 = st;
                                     let rt2 = rt;
-                                    button().tonal().on_click(move || connect(st2, rt2)).child(
-                                        move || {
+                                    let connected = dev.connected;
+                                    button()
+                                        .tonal()
+                                        .on_click(move || {
+                                            if connected {
+                                                refresh(st2, rt2)
+                                            } else {
+                                                connect(st2, rt2)
+                                            }
+                                        })
+                                        .child(move || {
                                             text(
-                                                if dev.connected {
-                                                    "刷新状态"
+                                                if connected {
+                                                    "立即刷新"
                                                 } else {
                                                     "连接设备"
                                                 }
                                                 .to_string(),
                                             )
                                             .size(Dp(13.0));
-                                        },
-                                    );
+                                        });
                                 });
                         });
                 });
@@ -189,9 +202,20 @@ fn reset_confirm(st: State<UiState>, rt: State<Runtime>) {
 
 fn main_area(st: State<UiState>, rt: State<Runtime>) {
     let page = st.with(|v| v.page);
-    let connected = st.with(|v| v.dev.connected);
     let confirming = st.with(|v| v.confirm_reset);
-    let toast = st.with(|v| v.toast.clone());
+    let status = st.with(|v| {
+        if !v.toast.is_empty() {
+            v.toast.clone()
+        } else if !v.in_flight.is_empty() {
+            "正在写入设备…".to_string()
+        } else if !v.pending.is_empty() {
+            "等待自动应用…".to_string()
+        } else if v.dev.connected {
+            "修改后 1 秒自动生效".to_string()
+        } else {
+            "修改将保存到本机，连接后下发".to_string()
+        }
+    });
     let dark = st.with(|v| v.is_dark());
     let (title, sub) = page.title_sub();
 
@@ -199,7 +223,7 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
         .modifier(Modifier::new().weight(1.0).fill_max_height())
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .children(move || {
-            let toast = toast.clone();
+            let status = status.clone();
             row()
                 .modifier(
                     Modifier::new()
@@ -208,7 +232,7 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
                 )
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .children(move || {
-                    let toast = toast.clone();
+                    let status = status.clone();
                     column()
                         .modifier(Modifier::new().weight(1.0))
                         .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -216,10 +240,8 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
                             text(title.to_string()).size(Dp(30.0));
                             text(sub.to_string()).size(Dp(13.0));
                         });
-                    if !toast.is_empty() {
-                        text(toast.clone()).size(Dp(13.0));
-                        spacer().modifier(Modifier::new().width(Dp(14.0)));
-                    }
+                    text(status.clone()).size(Dp(13.0));
+                    spacer().modifier(Modifier::new().width(Dp(14.0)));
                     let st_theme = st;
                     icon_button()
                         .filled_tonal()
@@ -247,14 +269,6 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
                         .tonal()
                         .on_click(move || save_local(st1))
                         .child(|| text("保存配置".to_string()).size(Dp(14.0)));
-                    spacer().modifier(Modifier::new().width(Dp(10.0)));
-                    let st2 = st;
-                    let rt2 = rt;
-                    button()
-                        .filled()
-                        .enabled(connected)
-                        .on_click(move || apply_all(st2, rt2))
-                        .child(|| text("应用到鼠标".to_string()).size(Dp(14.0)));
                 });
             column()
                 .modifier(
@@ -274,7 +288,7 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
                             Page::Lighting => page_lighting(st),
                             Page::Buttons => page_buttons(st),
                             Page::Macros => page_macros(st, rt),
-                            Page::Advanced => page_advanced(st, rt),
+                            Page::Advanced => page_advanced(st),
                         }
                     }
                 });
@@ -287,6 +301,8 @@ pub fn app() {
     let rt = remember(Runtime::new);
     let watcher = remember(|| theme::start_theme_watcher(st));
     watcher.with(|_| ());
+    let status_loop = remember(|| start_status_loop(st, rt));
+    status_loop.with(|_| ());
     // Subscribe the root to appearance changes and resolve the theme inside
     // the callback: Tessera keeps callback handles stable across rebuilds, so
     // the callback must read live state instead of capturing a snapshot.

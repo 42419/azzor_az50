@@ -12,11 +12,7 @@ pub const DETAIL_CBSIZE: u32 = if cfg!(target_pointer_width = "64") {
     6
 };
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Transport {
-    Feature,
-    Interrupt,
-}
+pub use crate::status::{Info, Transport};
 
 #[derive(Clone, Debug)]
 pub struct DeviceRef {
@@ -62,15 +58,6 @@ impl DeviceRef {
 
 pub struct Device {
     pub transport: Transport,
-}
-
-#[derive(Default, Clone)]
-pub struct Info {
-    pub identify: [u8; 4],
-    pub fw: u16,
-    pub power: u8,
-    pub charging: u8,
-    pub online: bool,
 }
 
 impl Device {

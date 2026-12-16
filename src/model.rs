@@ -8,8 +8,119 @@ pub const PID_WIRED: u16 = 0x052E;
 pub const PID_WIRELESS: u16 = 0x052F;
 pub const IDENTIFY: [u8; 4] = [0x4D, 0x31, 0x35, 0x36]; // "M156"
 
-pub const DPI_MIN: u16 = 100;
-pub const DPI_MAX: u16 = 26000;
+pub const DPI_MIN: u16 = 200;
+pub const DPI_MAX: u16 = 12000;
+pub const DPI_STEP: u16 = 100;
+pub const SENSOR_DEFAULT: u16 = 0x3311;
+pub const DEFAULT_DPI_COLORS: [[u8; 3]; 5] = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 0, 255],
+    [255, 255, 0],
+];
+
+/// Sensor 0x3325 supports this discrete list instead of a uniform range.
+pub const SENSOR2_DPISET: [u16; 59] = [
+    200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800,
+    1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600, 2700, 2800, 2900, 3000, 3100, 3200, 3300, 3400,
+    3500, 3600, 3700, 3800, 3900, 4000, 4100, 4200, 4300, 4400, 4500, 4600, 4700, 4800, 4900, 5000,
+    5500, 6000, 6400, 7000, 7500, 8000, 8500, 9000, 9500, 10000,
+];
+
+/// Rounds a DPI value to the nearest 100 DPI step within the stock range.
+pub fn dpi_round(v: u16) -> u16 {
+    let c = v.clamp(DPI_MIN, DPI_MAX);
+    let steps = (c - DPI_MIN + DPI_STEP / 2) / DPI_STEP;
+    (DPI_MIN + steps * DPI_STEP).min(DPI_MAX)
+}
+
+/// Maps a DPI value to the hardware code sent in command `0x05`.
+///
+/// The stock driver never sends the numeric DPI: it looks the value up in the
+/// sensor table parsed from `MS.ini` and sends the table's 16-bit index code.
+/// For sensor 0x3311 (`DPIRANGE=200,12000,100,1,1`) the code is 1-based over
+/// 200..12000 in 100 DPI steps: 800 -> 7, 1600 -> 15, 12000 -> 119.
+/// For sensor 0x3325 (`DPISET=...`) the code is the 1-based position in the
+/// discrete list.
+pub fn dpi_hw_code_for(sensor: u16, dpi: u16) -> u16 {
+    let rounded = dpi_round(dpi);
+    if sensor == 0x3325 {
+        let target = rounded.min(10000);
+        let mut best_idx = 0usize;
+        let mut best_diff = u16::MAX;
+        for (idx, &value) in SENSOR2_DPISET.iter().enumerate() {
+            let diff = value.abs_diff(target);
+            if diff < best_diff {
+                best_diff = diff;
+                best_idx = idx;
+            }
+        }
+        return best_idx as u16 + 1;
+    }
+    (rounded - DPI_MIN) / DPI_STEP + 1
+}
+
+/// Logical setting groups. Each edit marks one item dirty and auto-applies
+/// only that item's protocol command after the one-second debounce.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub enum SettingItem {
+    Dpi,
+    DpiColors,
+    Led,
+    Key(u8),
+    Macro(u8),
+    Rate,
+    Debounce,
+    Lod,
+    Ripple,
+    AngleSnap,
+    MotionSync,
+    Efficiency,
+    Sleep,
+    Wakeup,
+}
+
+impl SettingItem {
+    /// Wire command written when this item is auto-applied.
+    pub fn command(self) -> u8 {
+        match self {
+            SettingItem::Dpi => 0x05,
+            SettingItem::DpiColors => 0x06,
+            SettingItem::Led => 0x08,
+            SettingItem::Key(_) => 0x04,
+            SettingItem::Macro(_) => 0x0E,
+            SettingItem::Rate => 0x07,
+            SettingItem::Debounce => 0x0A,
+            SettingItem::Lod => 0x09,
+            SettingItem::Ripple => 0x10,
+            SettingItem::AngleSnap => 0x11,
+            SettingItem::MotionSync => 0x12,
+            SettingItem::Efficiency => 0x13,
+            SettingItem::Sleep => 0x0B,
+            SettingItem::Wakeup => 0x0C,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            SettingItem::Dpi => "DPI 档位".into(),
+            SettingItem::DpiColors => "DPI 档位颜色".into(),
+            SettingItem::Led => "灯效".into(),
+            SettingItem::Key(i) => format!("按键 {}", i + 1),
+            SettingItem::Macro(i) => format!("宏 {}", i + 1),
+            SettingItem::Rate => "回报率".into(),
+            SettingItem::Debounce => "去抖".into(),
+            SettingItem::Lod => "静默高度".into(),
+            SettingItem::Ripple => "涟漪控制".into(),
+            SettingItem::AngleSnap => "直线修正".into(),
+            SettingItem::MotionSync => "运动同步".into(),
+            SettingItem::Efficiency => "省电模式".into(),
+            SettingItem::Sleep => "休眠设置".into(),
+            SettingItem::Wakeup => "移动唤醒".into(),
+        }
+    }
+}
 
 // Key functions use the stock driver's native encoding:
 // `type << 24 | code` (see CDevSprime::keyinfo_to_hardware_code).  The
@@ -499,7 +610,7 @@ impl ActKind {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Action {
     pub kind: ActKind,
     pub code: u16,
@@ -507,7 +618,7 @@ pub struct Action {
     pub vk_name: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Macro {
     pub id: u16,
     pub name: String,
@@ -515,13 +626,12 @@ pub struct Macro {
     pub slot: u8,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Settings {
     pub dpi: [u16; 5],
     pub dpi_count: u8,
     pub dpi_active: u8,
     pub dpi_colors: [[u8; 3]; 5],
-    pub dpi_color_on: bool,
     pub led_effect: u8,
     pub led_bright: u8,
     pub led_speed: u8,
@@ -549,14 +659,7 @@ impl Default for Settings {
             dpi: [800, 1600, 3200, 6400, 12000],
             dpi_count: 5,
             dpi_active: 1,
-            dpi_colors: [
-                [0, 169, 224],
-                [46, 204, 143],
-                [255, 196, 61],
-                [255, 107, 107],
-                [167, 108, 255],
-            ],
-            dpi_color_on: true,
+            dpi_colors: DEFAULT_DPI_COLORS,
             led_effect: 1,
             led_bright: 8,
             led_speed: 3,
@@ -603,6 +706,7 @@ fn settings_path() -> String {
 pub fn save(s: &Settings) {
     fileio::ensure_dir(&fileio::app_data_dir(APP_NAME));
     let mut ini = Ini::new();
+    ini.set("meta", "version", "2");
     ini.set("dpi", "count", s.dpi_count.to_string());
     ini.set("dpi", "active", s.dpi_active.to_string());
     for i in 0..5 {
@@ -613,7 +717,6 @@ pub fn save(s: &Settings) {
             format!("{},{},{},{}", s.dpi[i], c[0], c[1], c[2]),
         );
     }
-    ini.set("dpi", "coloron", (s.dpi_color_on as u8).to_string());
     ini.set("led", "effect", s.led_effect.to_string());
     ini.set("led", "bright", s.led_bright.to_string());
     ini.set("led", "speed", s.led_speed.to_string());
@@ -682,26 +785,42 @@ fn parse_actions(v: &str) -> Vec<Action> {
 }
 
 pub fn load() -> Settings {
+    match fileio::read_text(&settings_path()) {
+        Some(t) => load_from_text(&t),
+        None => Settings::default(),
+    }
+}
+
+/// Parses persisted settings and migrates v1 files written before the stock
+/// DPI palette and 200–12000 range were restored.
+pub fn load_from_text(txt: &str) -> Settings {
+    const LEGACY_DPI_COLORS: [[u8; 3]; 5] = [
+        [0, 169, 224],
+        [46, 204, 143],
+        [255, 196, 61],
+        [255, 107, 107],
+        [167, 108, 255],
+    ];
     let mut s = Settings::default();
-    let txt = match fileio::read_text(&settings_path()) {
-        Some(t) => t,
-        None => return s,
-    };
-    let ini = Ini::parse(&txt);
-    s.dpi_count = ini.num("dpi", "count", 5) as u8;
-    s.dpi_active = ini.num("dpi", "active", 1) as u8;
+    let ini = Ini::parse(txt);
+    s.dpi_count = ini.num("dpi", "count", 5).clamp(1, 5) as u8;
+    s.dpi_active = ini
+        .num("dpi", "active", 1)
+        .clamp(0, i64::from(s.dpi_count) - 1) as u8;
     for i in 0..5 {
         if let Some(v) = ini.get("dpi", &format!("stage{}", i)) {
             let p = parse_u16_list(v);
             if !p.is_empty() {
-                s.dpi[i] = p[0];
+                s.dpi[i] = dpi_round(p[0]);
             }
             if p.len() >= 4 {
                 s.dpi_colors[i] = [p[1] as u8, p[2] as u8, p[3] as u8];
             }
         }
     }
-    s.dpi_color_on = ini.num("dpi", "coloron", 1) != 0;
+    if ini.num("meta", "version", 1) < 2 && s.dpi_colors == LEGACY_DPI_COLORS {
+        s.dpi_colors = DEFAULT_DPI_COLORS;
+    }
     s.led_effect = ini.num("led", "effect", 1) as u8;
     s.led_bright = ini.num("led", "bright", 8) as u8;
     s.led_speed = ini.num("led", "speed", 3) as u8;

@@ -97,8 +97,9 @@ fn kind_name(k: ActKind) -> &'static str {
 }
 
 fn record_key(st: State<UiState>, name: &'static str, vk: u16) {
-    st.with_mut(|u| {
-        if let Some(m) = u.s.macros.get_mut(u.sel_macro) {
+    let idx = st.with(|v| v.sel_macro) as u8;
+    edit_setting(st, SettingItem::Macro(idx), move |s| {
+        if let Some(m) = s.macros.get_mut(idx as usize) {
             m.actions.push(Action {
                 kind: ActKind::KeyDown,
                 code: vk,
@@ -214,7 +215,6 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                             .modifier(Modifier::new().weight(1.0))
                             .cross_axis_alignment(CrossAxisAlignment::Start)
                             .children(move || {
-                                let sel = st.with(|v| v.sel_macro);
                                 section()
                                     .title(m_name.clone())
                                     .subtitle(format!("{} 个动作 · 槽位 {}", m_count, m_slot + 1))
@@ -235,18 +235,23 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                 button()
                                                     .tonal()
                                                     .on_click(move || {
-                                                        st2.with_mut(|u| {
-                                                            if let Some(mm) =
-                                                                u.s.macros.get_mut(u.sel_macro)
-                                                            {
-                                                                mm.actions.push(Action {
-                                                                    kind: ActKind::Delay,
-                                                                    code: 0,
-                                                                    delay: 50,
-                                                                    vk_name: "延时 50ms".into(),
-                                                                });
-                                                            }
-                                                        })
+                                                        let idx = st2.with(|v| v.sel_macro) as u8;
+                                                        edit_setting(
+                                                            st2,
+                                                            SettingItem::Macro(idx),
+                                                            move |s| {
+                                                                if let Some(mm) =
+                                                                    s.macros.get_mut(idx as usize)
+                                                                {
+                                                                    mm.actions.push(Action {
+                                                                        kind: ActKind::Delay,
+                                                                        code: 0,
+                                                                        delay: 50,
+                                                                        vk_name: "延时 50ms".into(),
+                                                                    });
+                                                                }
+                                                            },
+                                                        );
                                                     })
                                                     .child(|| text("插入延时".to_string()).size(Dp(14.0)));
                                                 spacer().modifier(Modifier::new().width(Dp(8.0)));
@@ -254,23 +259,30 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                 button()
                                                     .outlined()
                                                     .on_click(move || {
-                                                        st3.with_mut(|u| {
-                                                            if let Some(mm) =
-                                                                u.s.macros.get_mut(u.sel_macro)
-                                                            {
-                                                                mm.actions.clear();
-                                                            }
-                                                        })
+                                                        let idx = st3.with(|v| v.sel_macro) as u8;
+                                                        edit_setting(
+                                                            st3,
+                                                            SettingItem::Macro(idx),
+                                                            move |s| {
+                                                                if let Some(mm) =
+                                                                    s.macros.get_mut(idx as usize)
+                                                                {
+                                                                    if !mm.actions.is_empty() {
+                                                                        mm.actions.clear();
+                                                                    }
+                                                                }
+                                                            },
+                                                        );
                                                     })
                                                     .child(|| text("清空".to_string()).size(Dp(14.0)));
                                                 spacer().modifier(Modifier::new().width(Dp(8.0)));
                                                 let st4 = st;
                                                 let rt4 = rt;
-                                                let connected = st.with(|v| v.dev.connected);
                                                 button()
                                                     .filled()
-                                                    .enabled(connected)
-                                                    .on_click(move || push_macro(st4, rt4, sel))
+                                                    .on_click(move || {
+                                                        push_macro(st4, rt4, st4.with(|v| v.sel_macro))
+                                                    })
                                                     .child(|| text("下发到鼠标".to_string()).size(Dp(14.0)));
                                             });
                                         spacer().modifier(Modifier::new().height(Dp(12.0)));
@@ -327,15 +339,23 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                         button()
                                                             .text()
                                                             .on_click(move || {
-                                                                st5.with_mut(|u| {
-                                                                    if let Some(mm) =
-                                                                        u.s.macros.get_mut(u.sel_macro)
-                                                                    {
-                                                                        if i < mm.actions.len() {
-                                                                            mm.actions.remove(i);
+                                                                let idx =
+                                                                    st5.with(|v| v.sel_macro) as u8;
+                                                                edit_setting(
+                                                                    st5,
+                                                                    SettingItem::Macro(idx),
+                                                                    move |s| {
+                                                                        if let Some(mm) =
+                                                                            s.macros
+                                                                                .get_mut(idx as usize)
+                                                                        {
+                                                                            if i < mm.actions.len()
+                                                                            {
+                                                                                mm.actions.remove(i);
+                                                                            }
                                                                         }
-                                                                    }
-                                                                })
+                                                                    },
+                                                                );
                                                             })
                                                             .child(move || {
                                                                 text(label.clone()).size(Dp(13.0))

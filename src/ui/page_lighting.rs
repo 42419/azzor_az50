@@ -16,6 +16,7 @@ use tessera_ui::{Dp, Modifier, State};
 use super::state::*;
 use super::theme::rgb;
 use super::widgets::section;
+use crate::model::SettingItem;
 use crate::util::{hex, CHANNEL_LABELS};
 
 pub fn page_lighting(st: State<UiState>) {
@@ -47,7 +48,15 @@ pub fn page_lighting(st: State<UiState>) {
                                                     .filter(*name)
                                                     .selected(eff as usize == i)
                                                     .on_click(move || {
-                                                        st1.with_mut(|u| u.s.led_effect = i as u8)
+                                                        edit_setting(
+                                                            st1,
+                                                            SettingItem::Led,
+                                                            move |s| {
+                                                                if s.led_effect != i as u8 {
+                                                                    s.led_effect = i as u8;
+                                                                }
+                                                            },
+                                                        );
                                                     });
                                             }
                                         });
@@ -67,7 +76,11 @@ pub fn page_lighting(st: State<UiState>) {
                                                 .on_change(move |x| {
                                                     let v =
                                                         (x.clamp(0.0, 1.0) * 15.0).round() as u8;
-                                                    st2.with_mut(|u| u.s.led_speed = v);
+                                                    edit_setting(st2, SettingItem::Led, move |s| {
+                                                        if s.led_speed != v {
+                                                            s.led_speed = v;
+                                                        }
+                                                    });
                                                 });
                                             spacer().modifier(Modifier::new().width(Dp(12.0)));
                                             text(format!("{}", s.led_speed)).size(Dp(14.0));
@@ -99,12 +112,16 @@ pub fn page_lighting(st: State<UiState>) {
                                                     .filled()
                                                     .selected(picked)
                                                     .on_click(move || {
-                                                        st3.with_mut(|u| {
-                                                            u.s.led_color = c;
-                                                            if u.s.led_effect == 0 {
-                                                                u.s.led_effect = 1;
-                                                            }
-                                                        })
+                                                        edit_setting(
+                                                            st3,
+                                                            SettingItem::Led,
+                                                            move |s| {
+                                                                s.led_color = c;
+                                                                if s.led_effect == 0 {
+                                                                    s.led_effect = 1;
+                                                                }
+                                                            },
+                                                        );
                                                     })
                                                     .child(move || {
                                                         text("●".to_string())
@@ -188,11 +205,14 @@ fn color_block(st: State<UiState>, title: &'static str, which: usize, c: [u8; 3]
                             .modifier(Modifier::new().fill_max_width())
                             .on_change(move |x| {
                                 let v = (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-                                st1.with_mut(|u| {
-                                    if which == 0 {
-                                        u.s.led_color[ch] = v;
+                                edit_setting(st1, SettingItem::Led, move |s| {
+                                    let target = if which == 0 {
+                                        &mut s.led_color
                                     } else {
-                                        u.s.led_secondary[ch] = v;
+                                        &mut s.led_secondary
+                                    };
+                                    if target[ch] != v {
+                                        target[ch] = v;
                                     }
                                 });
                             });

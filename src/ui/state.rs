@@ -1,15 +1,23 @@
 //! UI state and the side-effecting actions shared by every page.
 //!
 //! Tessera state lives in two handles: [`UiState`] is a cloneable snapshot of
-//! everything the view needs, while [`Runtime`] owns the HID link and is only
-//! ever touched through `with` / `with_mut`.
+//! everything the view needs, while [`Runtime`] owns the client handle for the
+//! background device worker. No HID call ever runs on the UI thread.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use tessera_components::image::ImageData;
 use tessera_ui::State;
 
 use super::theme::{self, ThemeMode, UiPrefs, PALETTES};
-use crate::device::Link;
+use crate::hid::Transport;
 use crate::model::*;
+use crate::service::{DeviceClient, DeviceEvent, DeviceEventKind, DeviceSnapshot};
+
+/// Debounce window before an edited setting is written to the mouse.
+pub const APPLY_DELAY: Duration = Duration::from_millis(1000);
+const TASK_TICK: Duration = Duration::from_millis(80);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -86,6 +94,9 @@ pub struct DevView {
     pub fw: u16,
     pub identify: String,
     pub transport: String,
+    pub sensor: u16,
+    pub sensor_code: u8,
+    pub active_stage: Option<u8>,
     pub error: String,
 }
 
@@ -100,7 +111,20 @@ impl Default for DevView {
             fw: 0,
             identify: String::new(),
             transport: String::new(),
-            error: "未连接".into(),
+            sensor: 0,
+            sensor_code: 0,
+            active_stage: None,
+            error: "等待设备连接…".into(),
+        }
+    }
+}
+
+impl DevView {
+    pub fn sensor_label(&self) -> String {
+        if !self.connected || self.sensor == 0 {
+            "—".to_string()
+        } else {
+            format!("0x{:04X}（代码 0x{:02X}）", self.sensor, self.sensor_code)
         }
     }
 }
@@ -121,6 +145,12 @@ pub struct UiState {
     pub mouse_img: Option<ImageData>,
     pub prefs: UiPrefs,
     pub system_dark: bool,
+    /// Edited items waiting for their one-second debounce to expire.
+    pub pending: BTreeMap<SettingItem, Instant>,
+    /// Requests already handed to the device worker and awaiting a result.
+    pub in_flight: BTreeSet<SettingItem>,
+    /// Items edited offline; written once the mouse connects.
+    pub queued: BTreeSet<SettingItem>,
 }
 
 impl UiState {
@@ -140,6 +170,9 @@ impl UiState {
             mouse_img: crate::ui::widgets::mouse_image(),
             prefs: theme::load_prefs(),
             system_dark: theme::system_prefers_dark().unwrap_or(true),
+            pending: BTreeMap::new(),
+            in_flight: BTreeSet::new(),
+            queued: BTreeSet::new(),
         }
     }
 
@@ -153,92 +186,48 @@ impl UiState {
 }
 
 pub struct Runtime {
-    pub link: Link,
+    pub client: DeviceClient,
 }
 
 impl Runtime {
     pub fn new() -> Runtime {
-        Runtime { link: Link::new() }
+        Runtime {
+            client: DeviceClient::start(),
+        }
     }
-}
-
-fn pull(st: State<UiState>, rt: State<Runtime>) {
-    let (dev, log) = rt.with(|r| {
-        let l = &r.link;
-        let info = l.info.as_ref();
-        let transport = match l.dev.as_ref().map(|d| d.transport) {
-            Some(crate::hid::Transport::Feature) => "Feature Report",
-            Some(crate::hid::Transport::Interrupt) => "Interrupt Pipe",
-            None => "—",
-        };
-        let dev = DevView {
-            connected: l.is_connected(),
-            wired: l.wired,
-            battery: info.map(crate::device::pct_battery).unwrap_or(0),
-            charging: info.map(|i| i.charging != 0).unwrap_or(false),
-            online: info.map(|i| i.online).unwrap_or(false),
-            fw: info.map(|i| i.fw).unwrap_or(0),
-            identify: info
-                .map(|i| {
-                    String::from_utf8_lossy(&i.identify)
-                        .trim_end_matches('\0')
-                        .to_string()
-                })
-                .unwrap_or_default(),
-            transport: transport.to_string(),
-            error: l.last_error.clone(),
-        };
-        (dev, l.log.clone())
-    });
-    st.with_mut(|s| {
-        s.dev = dev;
-        s.log = log;
-    });
 }
 
 pub fn toast(st: State<UiState>, msg: &str) {
     st.with_mut(|s| s.toast = msg.to_string());
 }
 
-pub fn connect(st: State<UiState>, rt: State<Runtime>) {
-    rt.with_mut(|r| {
-        let ok = r.link.connect();
-        if ok {
-            r.link.refresh();
+/// Applies a settings edit and starts (or restarts) that item's one-second
+/// debounce timer. UI-only selections should mutate state directly instead.
+pub fn edit(st: State<UiState>, item: SettingItem, f: impl FnOnce(&mut UiState)) {
+    let now = Instant::now();
+    st.with_mut(|u| {
+        let before = u.s.clone();
+        f(u);
+        if u.s != before {
+            u.pending.insert(item, now);
+            u.toast = format!("等待 1 秒自动应用：{}", item.label());
         }
     });
-    pull(st, rt);
-    let ok = st.with(|s| s.dev.connected);
-    toast(
-        st,
-        if ok {
-            "设备已连接"
-        } else {
-            "未找到设备，请检查接收器或数据线"
-        },
-    );
 }
 
-pub fn apply_all(st: State<UiState>, rt: State<Runtime>) {
-    let snapshot = st.with(|s| s.s.clone());
-    let ok = rt.with_mut(|r| {
-        if !r.link.is_connected() {
-            return false;
-        }
-        let ok = r.link.apply_all(&snapshot);
-        r.link.refresh();
-        ok
-    });
-    save(&snapshot);
-    pull(st, rt);
-    toast(
-        st,
-        if ok {
-            "已应用到鼠标并保存"
-        } else {
-            "部分设置下发失败"
-        },
-    );
+/// Convenience wrapper for edits that only touch the settings snapshot.
+pub fn edit_setting(st: State<UiState>, item: SettingItem, f: impl FnOnce(&mut Settings)) {
+    edit(st, item, |u| f(&mut u.s));
+}
+
+pub fn connect(st: State<UiState>, rt: State<Runtime>) {
+    rt.with(|r| r.client.connect());
+    toast(st, "正在查找设备…");
+}
+
+pub fn refresh(st: State<UiState>, rt: State<Runtime>) {
+    rt.with(|r| r.client.refresh());
+    toast(st, "正在刷新设备状态…");
 }
 
 pub fn save_local(st: State<UiState>) {
@@ -250,23 +239,25 @@ pub fn save_local(st: State<UiState>) {
 pub fn reset_defaults(st: State<UiState>, rt: State<Runtime>) {
     let fresh = Settings::default();
     save(&fresh);
-    st.with_mut(|s| {
-        s.s = fresh.clone();
-        s.confirm_reset = false;
-        s.sel_macro = 0;
-        s.sel_key = 5;
-        s.sel_dpi_color = 0;
+    let connected = st.with(|u| u.dev.connected);
+    st.with_mut(|u| {
+        u.s = fresh.clone();
+        u.pending.clear();
+        u.in_flight.clear();
+        u.queued.clear();
+        u.confirm_reset = false;
+        u.sel_macro = 0;
+        u.sel_key = 5;
+        u.sel_dpi_color = 0;
+        u.toast = if connected {
+            "正在恢复默认设置…".into()
+        } else {
+            "已恢复本机默认设置（设备未连接）".into()
+        };
     });
-    rt.with_mut(|r| {
-        if r.link.is_connected() {
-            r.link.reset();
-            let ok = r.link.apply_all(&fresh);
-            let _ = ok;
-            r.link.refresh();
-        }
-    });
-    pull(st, rt);
-    toast(st, "已恢复默认设置");
+    if connected {
+        rt.with(|r| r.client.reset(fresh));
+    }
 }
 
 fn persist_prefs(st: State<UiState>) {
@@ -323,28 +314,192 @@ pub fn cycle_palette(st: State<UiState>) {
     set_palette(st, (current + 1) % PALETTES.len());
 }
 
-pub fn push_macro(st: State<UiState>, rt: State<Runtime>, idx: usize) {
-    let m = st.with(|s| s.s.macros.get(idx).cloned());
-    let ok = match m {
-        Some(m) => rt.with_mut(|r| r.link.is_connected() && r.link.write_macro(&m)),
-        None => false,
-    };
-    pull(st, rt);
-    toast(
-        st,
-        if ok {
-            "宏已下发"
+/// Sends one item immediately, bypassing the debounce timer.
+pub fn flush_item_now(st: State<UiState>, rt: State<Runtime>, item: SettingItem) {
+    let connected = st.with(|u| u.dev.connected);
+    let settings = st.with_mut(|u| {
+        u.pending.remove(&item);
+        if connected {
+            u.queued.remove(&item);
+            u.in_flight.insert(item);
+            u.toast = format!("正在写入：{}", item.label());
         } else {
-            "宏下发失败（请先连接设备）"
-        },
-    );
+            u.queued.insert(item);
+            u.toast = format!("已保存到本机，连接后下发：{}", item.label());
+        }
+        u.s.clone()
+    });
+    save(&settings);
+    if connected {
+        rt.with(|r| r.client.apply(item, settings));
+    }
 }
 
-pub fn set_rate_now(st: State<UiState>, rt: State<Runtime>, rate: u16) {
-    st.with_mut(|s| s.s.rate = rate);
-    let sent = rt.with_mut(|r| r.link.is_connected() && r.link.set_rate(rate));
-    pull(st, rt);
-    if sent {
-        toast(st, &format!("回报率设为 {} Hz", rate));
+pub fn push_macro(st: State<UiState>, rt: State<Runtime>, idx: usize) {
+    let idx = st.with(|u| idx.min(u.s.macros.len().saturating_sub(1)));
+    flush_item_now(st, rt, SettingItem::Macro(idx as u8));
+}
+
+/// Flushes one debounced item: writes it when connected, otherwise queues it
+/// locally so only that item is sent once the mouse connects.
+fn dispatch_due_item(st: State<UiState>, rt: State<Runtime>, item: SettingItem) {
+    let (connected, settings) = st.with_mut(|u| {
+        u.pending.remove(&item);
+        let connected = u.dev.connected;
+        if connected {
+            u.in_flight.insert(item);
+            u.toast = format!("正在写入：{}", item.label());
+        } else {
+            u.queued.insert(item);
+            u.toast = format!("已保存到本机，连接后下发：{}", item.label());
+        }
+        (connected, u.s.clone())
+    });
+    save(&settings);
+    if connected {
+        rt.with(|r| r.client.apply(item, settings));
     }
+}
+
+fn send_queued_item(st: State<UiState>, rt: State<Runtime>, item: SettingItem) {
+    let settings = st.with_mut(|u| {
+        u.queued.remove(&item);
+        u.pending.remove(&item);
+        u.in_flight.insert(item);
+        u.toast = format!("正在写入：{}", item.label());
+        u.s.clone()
+    });
+    rt.with(|r| r.client.apply(item, settings));
+}
+
+fn apply_snapshot(st: State<UiState>, rt: State<Runtime>, snap: &DeviceSnapshot) {
+    let was_connected = st.with(|u| u.dev.connected);
+    let mut queued_to_send: Vec<SettingItem> = Vec::new();
+    let mut active_changed = false;
+    st.with_mut(|u| {
+        let info = snap.info.as_ref();
+        let transport = match snap.transport {
+            Some(Transport::Feature) => "Feature Report",
+            Some(Transport::Interrupt) => "Interrupt Pipe",
+            None => "—",
+        };
+        u.dev = DevView {
+            connected: snap.connected,
+            wired: snap.wired,
+            battery: info.map(crate::device::pct_battery).unwrap_or(0),
+            charging: info.map(|i| i.charging != 0).unwrap_or(false),
+            online: info.map(|i| i.online).unwrap_or(false),
+            fw: info.map(|i| i.fw).unwrap_or(0),
+            identify: info
+                .map(|i| {
+                    String::from_utf8_lossy(&i.identify)
+                        .trim_end_matches('\0')
+                        .to_string()
+                })
+                .unwrap_or_default(),
+            transport: transport.to_string(),
+            sensor: info.map(|i| i.sensor).unwrap_or(0),
+            sensor_code: info.map(|i| i.sensor_code).unwrap_or(0),
+            active_stage: info.and_then(|i| i.active_stage),
+            error: snap.error.clone(),
+        };
+        u.log = snap.log.clone();
+        if snap.connected {
+            if let Some(active) = info.and_then(|i| i.active_stage) {
+                // Follow the mouse's hardware DPI button unless a DPI write is
+                // being edited or is already in flight.
+                if !u.pending.contains_key(&SettingItem::Dpi)
+                    && !u.in_flight.contains(&SettingItem::Dpi)
+                    && !u.queued.contains(&SettingItem::Dpi)
+                {
+                    let max_stage = u.s.dpi_count.saturating_sub(1).min(4);
+                    let idx = active.min(max_stage);
+                    if u.s.dpi_active != idx {
+                        u.s.dpi_active = idx;
+                        active_changed = true;
+                    }
+                }
+            }
+            if !was_connected && !u.queued.is_empty() {
+                queued_to_send = u.queued.iter().copied().collect();
+                u.queued.clear();
+            }
+        }
+        if !was_connected && snap.connected {
+            u.toast = "设备已连接，状态每 2 秒自动刷新".into();
+        } else if was_connected && !snap.connected {
+            u.toast = "设备已断开，正在等待重新连接…".into();
+        }
+    });
+    if active_changed {
+        let snapshot = st.with(|u| u.s.clone());
+        save(&snapshot);
+    }
+    for item in queued_to_send {
+        send_queued_item(st, rt, item);
+    }
+}
+
+fn handle_event(st: State<UiState>, ev: &DeviceEvent) {
+    let msg = match &ev.kind {
+        DeviceEventKind::Applied { item, ok } => {
+            let queue_offline = st.with_mut(|u| {
+                u.in_flight.remove(item);
+                if !*ok && !u.dev.connected {
+                    u.queued.insert(*item);
+                    true
+                } else {
+                    false
+                }
+            });
+            if *ok {
+                format!("已应用：{}", item.label())
+            } else if queue_offline {
+                format!("{} 未下发，连接后自动重试", item.label())
+            } else {
+                format!("应用失败：{}", item.label())
+            }
+        }
+        DeviceEventKind::Reset { ok } => {
+            if *ok {
+                "已恢复默认设置并写入设备".into()
+            } else {
+                "恢复默认设置失败".into()
+            }
+        }
+        DeviceEventKind::ConnectFailed => "连接失败，请检查数据线或接收器".into(),
+    };
+    toast(st, &msg);
+}
+
+/// UI task that drains worker snapshots and flushes debounced setting edits.
+pub fn start_status_loop(st: State<UiState>, rt: State<Runtime>) -> tessera_ui::Task {
+    tessera_ui::spawn(tessera_ui::Dispatcher::Ui, async move {
+        let mut last_rev = 0u64;
+        let mut last_event = 0u64;
+        loop {
+            let snap = rt.with(|r| r.client.snapshot());
+            if snap.revision != last_rev {
+                last_rev = snap.revision;
+                apply_snapshot(st, rt, &snap);
+            }
+            for ev in &snap.events {
+                if ev.id > last_event {
+                    last_event = ev.id;
+                    handle_event(st, ev);
+                }
+            }
+            let due: Vec<SettingItem> = st.with(|u| {
+                u.pending
+                    .iter()
+                    .filter(|(_, t)| t.elapsed() >= APPLY_DELAY)
+                    .map(|(item, _)| *item)
+                    .collect()
+            });
+            for item in due {
+                dispatch_due_item(st, rt, item);
+            }
+            tokio::time::sleep(TASK_TICK).await;
+        }
+    })
 }

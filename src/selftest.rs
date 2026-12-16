@@ -7,6 +7,7 @@
 use crate::device::Link;
 use crate::hid::{DeviceRef, DETAIL_CBSIZE};
 use crate::model::*;
+use crate::status::{parse_info, sensor_model};
 use crate::sys::HIDP_CAPS;
 use crate::ui::theme::{load_prefs, save_prefs, ThemeMode, UiPrefs, PALETTES};
 
@@ -154,10 +155,41 @@ pub fn run() -> i32 {
     );
     r.eq("dpi header (5 stages, active 2)", d[0], 0x25u8);
     r.eq("dpi stage mask", d[1], 0x1Fu8);
-    r.eq("dpi stage1 lo", d[2], 0x20u8); // 800 = 0x0320
-    r.eq("dpi stage1 hi", d[3], 0x03u8);
-    r.eq("dpi stage5 lo", d[10], 0xE0u8); // 12000 = 0x2EE0
-    r.eq("dpi stage5 hi", d[11], 0x2Eu8);
+    // Wire stages carry sensor hardware codes, not raw DPI values:
+    // 800 -> 7, 1600 -> 15, 3200 -> 31, 6400 -> 63, 12000 -> 119.
+    r.eq("dpi stage1 lo", d[2], 0x07u8);
+    r.eq("dpi stage1 hi", d[3], 0x00u8);
+    r.eq("dpi stage2 code", u16::from_le_bytes([d[4], d[5]]), 15u16);
+    r.eq("dpi stage3 code", u16::from_le_bytes([d[6], d[7]]), 31u16);
+    r.eq("dpi stage4 code", u16::from_le_bytes([d[8], d[9]]), 63u16);
+    r.eq("dpi stage5 lo", d[10], 0x77u8);
+    r.eq("dpi stage5 hi", d[11], 0x00u8);
+    r.eq("dpi hw code 3311 200", dpi_hw_code_for(0x3311, 200), 1u16);
+    r.eq("dpi hw code 3311 800", dpi_hw_code_for(0x3311, 800), 7u16);
+    r.eq(
+        "dpi hw code 3311 12000",
+        dpi_hw_code_for(0x3311, 12000),
+        119u16,
+    );
+    r.eq("dpi hw code 3325 800", dpi_hw_code_for(0x3325, 800), 7u16);
+    r.eq(
+        "dpi hw code 3325 6400",
+        dpi_hw_code_for(0x3325, 6400),
+        52u16,
+    );
+    r.eq(
+        "dpi hw code 3325 10000",
+        dpi_hw_code_for(0x3325, 10000),
+        59u16,
+    );
+    r.eq("dpi round 250", dpi_round(250), 300u16);
+    r.eq("dpi round clamp low", dpi_round(50), 200u16);
+    r.eq("dpi round clamp high", dpi_round(15000), 12000u16);
+    r.eq(
+        "default dpi colors match stock ms.ini",
+        Settings::default().dpi_colors,
+        DEFAULT_DPI_COLORS,
+    );
     let s2 = Settings {
         dpi_count: 3,
         dpi_active: 4,
@@ -306,6 +338,90 @@ pub fn run() -> i32 {
     r.eq("ini wakeup round-trip", back.wakeup, false);
     r.eq("ini macro round-trip", back.macros[0].actions.len(), 3usize);
     r.eq("ini macro count round-trip", back.macros.len(), 10usize);
+
+    // ---- legacy settings migration --------------------------------------
+    let legacy = "[meta]\nversion=1\n[dpi]\ncount=5\nactive=1\n\
+stage0=800,0,169,224\nstage1=1600,46,204,143\n\
+stage2=3200,255,196,61\nstage3=6400,255,107,107\n\
+stage4=12000,167,108,255\n";
+    let migrated = load_from_text(legacy);
+    r.eq(
+        "legacy dpi palette migrates to stock",
+        migrated.dpi_colors,
+        DEFAULT_DPI_COLORS,
+    );
+    r.eq("legacy dpi value preserved", migrated.dpi[0], 800u16);
+
+    // ---- status report (0x30) parsing -----------------------------------
+    let mut pkt = [0u8; 26];
+    pkt[0..4].copy_from_slice(&IDENTIFY);
+    pkt[4] = 0x2A;
+    pkt[5] = 0x01;
+    pkt[8] = 0x25;
+    pkt[9] = 0x30;
+    pkt[11] = 87;
+    pkt[12] = 1;
+    pkt[14] = 1;
+    match parse_info(&pkt) {
+        Some(info) => {
+            r.eq("status identify", info.identify, IDENTIFY);
+            r.eq("status firmware", info.fw, 0x012Au16);
+            r.eq("status sensor code", info.sensor_code, 0x25u8);
+            r.eq("status sensor model", info.sensor, 0x3311u16);
+            r.eq("status active stage", info.active_stage, Some(2u8));
+            r.eq("status battery", info.power, 87u8);
+            r.eq("status charging", info.charging, 1u8);
+            r.eq("status online", info.online, true);
+        }
+        None => r.check("status report parses", false, "parse_info returned None"),
+    }
+    r.eq("sensor code 0x11 -> 0x3325", sensor_model(0x11), 0x3325u16);
+    r.eq("sensor code unknown -> 0", sensor_model(0x7F), 0u16);
+    let labels: std::collections::BTreeSet<String> = [
+        SettingItem::Dpi,
+        SettingItem::DpiColors,
+        SettingItem::Led,
+        SettingItem::Key(0),
+        SettingItem::Key(1),
+        SettingItem::Macro(0),
+        SettingItem::Macro(1),
+        SettingItem::Rate,
+        SettingItem::Debounce,
+        SettingItem::Lod,
+        SettingItem::Ripple,
+        SettingItem::AngleSnap,
+        SettingItem::MotionSync,
+        SettingItem::Efficiency,
+        SettingItem::Sleep,
+        SettingItem::Wakeup,
+    ]
+    .into_iter()
+    .map(SettingItem::label)
+    .collect();
+    r.eq("setting item labels unique", labels.len(), 16usize);
+    for (item, cmd) in [
+        (SettingItem::Dpi, 0x05u8),
+        (SettingItem::DpiColors, 0x06),
+        (SettingItem::Led, 0x08),
+        (SettingItem::Key(2), 0x04),
+        (SettingItem::Macro(1), 0x0E),
+        (SettingItem::Rate, 0x07),
+        (SettingItem::Debounce, 0x0A),
+        (SettingItem::Lod, 0x09),
+        (SettingItem::Ripple, 0x10),
+        (SettingItem::AngleSnap, 0x11),
+        (SettingItem::MotionSync, 0x12),
+        (SettingItem::Efficiency, 0x13),
+        (SettingItem::Sleep, 0x0B),
+        (SettingItem::Wakeup, 0x0C),
+    ] {
+        r.eq(
+            &format!("setting item {:?} command", item),
+            item.command(),
+            cmd,
+        );
+    }
+
     // ---- appearance preferences -----------------------------------------
     r.eq(
         "theme mode system follows dark",

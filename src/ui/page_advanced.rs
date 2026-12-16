@@ -39,19 +39,27 @@ fn switch_row(st: State<UiState>, index: usize, name: &'static str, desc: &'stat
                     text(desc.to_string()).size(Dp(12.0));
                 });
             switch(on).on_toggle(move |v| {
-                st.with_mut(|u| match index {
-                    0 => u.s.ripple = v,
-                    1 => u.s.angle_snap = v,
-                    2 => u.s.motion_sync = v,
-                    3 => u.s.efficiency = v,
-                    4 => u.s.light_off_move = v,
-                    _ => u.s.wakeup = v,
+                let item = match index {
+                    0 => SettingItem::Ripple,
+                    1 => SettingItem::AngleSnap,
+                    2 => SettingItem::MotionSync,
+                    3 => SettingItem::Efficiency,
+                    4 => SettingItem::Sleep,
+                    _ => SettingItem::Wakeup,
+                };
+                edit_setting(st, item, move |s| match index {
+                    0 => s.ripple = v,
+                    1 => s.angle_snap = v,
+                    2 => s.motion_sync = v,
+                    3 => s.efficiency = v,
+                    4 => s.light_off_move = v,
+                    _ => s.wakeup = v,
                 });
             });
         });
 }
 
-pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
+pub fn page_advanced(st: State<UiState>) {
     let s = st.with(|v| v.s.clone());
     let dev = st.with(|v| v.dev.clone());
     let log_open = st.with(|v| v.log_open);
@@ -91,11 +99,20 @@ pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
                                                 .children(move || {
                                                     for r in RATES {
                                                         let st1 = st;
-                                                        let rt1 = rt;
                                                         chip()
                                                             .filter(format!("{} Hz", r))
                                                             .selected(s.rate == r)
-                                                            .on_click(move || set_rate_now(st1, rt1, r));
+                                                            .on_click(move || {
+                                                                edit_setting(
+                                                                    st1,
+                                                                    SettingItem::Rate,
+                                                                    move |s| {
+                                                                        if s.rate != r {
+                                                                            s.rate = r;
+                                                                        }
+                                                                    },
+                                                                );
+                                                            });
                                                     }
                                                 });
                                             spacer().modifier(Modifier::new().height(Dp(8.0)));
@@ -130,9 +147,16 @@ pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
                                                                     .round()
                                                                     as u8
                                                                     * 2;
-                                                            st2.with_mut(|u| {
-                                                                u.s.debounce = v.min(20)
-                                                            });
+                                                            let v = v.min(20);
+                                                            edit_setting(
+                                                                st2,
+                                                                SettingItem::Debounce,
+                                                                move |s| {
+                                                                    if s.debounce != v {
+                                                                        s.debounce = v;
+                                                                    }
+                                                                },
+                                                            );
                                                         });
                                                     spacer().modifier(Modifier::new().width(Dp(12.0)));
                                                     text(format!("{} ms", s.debounce)).size(Dp(14.0));
@@ -152,7 +176,15 @@ pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
                                                             .filter(format!("{} mm", l))
                                                             .selected(s.lod == l)
                                                             .on_click(move || {
-                                                                st3.with_mut(|u| u.s.lod = l)
+                                                                edit_setting(
+                                                                    st3,
+                                                                    SettingItem::Lod,
+                                                                    move |s| {
+                                                                        if s.lod != l {
+                                                                            s.lod = l;
+                                                                        }
+                                                                    },
+                                                                );
                                                             });
                                                     }
                                                 });
@@ -174,7 +206,15 @@ pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
                                                             .filter(format!("{} 分", m))
                                                             .selected(s.sleep_min == m)
                                                             .on_click(move || {
-                                                                st4.with_mut(|u| u.s.sleep_min = m)
+                                                                edit_setting(
+                                                                    st4,
+                                                                    SettingItem::Sleep,
+                                                                    move |s| {
+                                                                        if s.sleep_min != m {
+                                                                            s.sleep_min = m;
+                                                                        }
+                                                                    },
+                                                                );
                                                             });
                                                     }
                                                 });
@@ -274,7 +314,7 @@ pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
                                     spacer().modifier(Modifier::new().height(Dp(14.0)));
                                     section()
                                         .title("设备与固件")
-                                        .subtitle("来自设备信息报告 (0x30)")
+                                        .subtitle("每 2 秒自动读取 0x30 状态报告，刷新下列可读数值")
                                         .child(move || {
                                             let dev = dev.clone();
                                             let logs = logs.clone();
@@ -299,6 +339,35 @@ pub fn page_advanced(st: State<UiState>, rt: State<Runtime>) {
                                             kv_row().label("固件").value(firmware);
                                             kv_row().label("标识").value(identify);
                                             kv_row().label("通道").value(transport);
+                                            kv_row()
+                                                .label("传感器")
+                                                .value(dev.sensor_label());
+                                            kv_row()
+                                                .label("当前 DPI 档位")
+                                                .value(match dev.active_stage {
+                                                    Some(i) if dev.connected => {
+                                                        format!("第 {} 档", i + 1)
+                                                    }
+                                                    _ => "—".to_string(),
+                                                });
+                                            kv_row().label("电量").value(if dev.connected {
+                                                format!(
+                                                    "{}%{}",
+                                                    dev.battery,
+                                                    if dev.charging { " · 充电中" } else { "" }
+                                                )
+                                            } else {
+                                                "—".to_string()
+                                            });
+                                            kv_row().label("在线状态").value(if dev.connected {
+                                                if dev.online {
+                                                    "在线".to_string()
+                                                } else {
+                                                    "离线 / 休眠".to_string()
+                                                }
+                                            } else {
+                                                "—".to_string()
+                                            });
                                             spacer().modifier(Modifier::new().height(Dp(8.0)));
                                             let st5 = st;
                                             button()
