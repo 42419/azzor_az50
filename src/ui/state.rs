@@ -124,7 +124,7 @@ impl DevView {
         if !self.connected || self.sensor == 0 {
             "—".to_string()
         } else {
-            format!("0x{:04X}（代码 0x{:02X}）", self.sensor, self.sensor_code)
+            format!("0x{:04X}", self.sensor)
         }
     }
 }
@@ -467,6 +467,7 @@ fn handle_event(st: State<UiState>, ev: &DeviceEvent) {
                 "恢复默认设置失败".into()
             }
         }
+        DeviceEventKind::Refreshed => "设备状态已刷新".into(),
         DeviceEventKind::ConnectFailed => "连接失败，请检查数据线或接收器".into(),
     };
     toast(st, &msg);

@@ -21,6 +21,7 @@ pub const RECONNECT_INTERVAL: Duration = Duration::from_secs(3);
 pub enum DeviceEventKind {
     Applied { item: SettingItem, ok: bool },
     Reset { ok: bool },
+    Refreshed,
     ConnectFailed,
 }
 
@@ -217,6 +218,9 @@ impl Worker {
             DeviceRequest::Refresh => {
                 if self.link.is_connected() {
                     self.poll();
+                    if self.link.is_connected() {
+                        self.publish(Some(DeviceEventKind::Refreshed));
+                    }
                 } else {
                     self.manual_connect();
                 }

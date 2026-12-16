@@ -314,7 +314,7 @@ pub fn page_advanced(st: State<UiState>) {
                                     spacer().modifier(Modifier::new().height(Dp(14.0)));
                                     section()
                                         .title("设备与固件")
-                                        .subtitle("每 2 秒自动读取 0x30 状态报告，刷新下列可读数值")
+                                        .subtitle("连接后每 2 秒自动读取 0x30 状态报告，刷新下列可读数值")
                                         .child(move || {
                                             let dev = dev.clone();
                                             let logs = logs.clone();
@@ -342,6 +342,13 @@ pub fn page_advanced(st: State<UiState>) {
                                             kv_row()
                                                 .label("传感器")
                                                 .value(dev.sensor_label());
+                                            kv_row()
+                                                .label("传感器代码")
+                                                .value(if dev.connected {
+                                                    format!("0x{:02X}", dev.sensor_code)
+                                                } else {
+                                                    "—".to_string()
+                                                });
                                             kv_row()
                                                 .label("当前 DPI 档位")
                                                 .value(match dev.active_stage {
