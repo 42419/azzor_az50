@@ -19,27 +19,63 @@ pub struct Link {
 
 impl Link {
     pub fn new() -> Link {
-        Link { dev: None, info: None, last_error: String::new(), log: Vec::new(), wired: true }
+        Link {
+            dev: None,
+            info: None,
+            last_error: String::new(),
+            log: Vec::new(),
+            wired: true,
+        }
     }
 
     pub fn connect(&mut self) -> bool {
         self.disconnect();
-        let mut cands: Vec<DeviceRef> = Device::enumerate()
-            .into_iter()
+        let all = Device::enumerate();
+        let mut cands: Vec<DeviceRef> = all
+            .iter()
             .filter(|d| d.vid == VID && (d.pid == PID_WIRED || d.pid == PID_WIRELESS))
+            .cloned()
             .collect();
+        self.push_log(format!(
+            "HID 枚举: 共 {} 个接口, 匹配 VID {:04X}/PID {:04X}·{:04X} 的 {} 个",
+            all.len(),
+            VID,
+            PID_WIRED,
+            PID_WIRELESS,
+            cands.len()
+        ));
+        for d in &all {
+            let mark = if d.vid == VID && (d.pid == PID_WIRED || d.pid == PID_WIRELESS) {
+                "*"
+            } else {
+                " "
+            };
+            self.push_log(format!("{mark} {} {}", d.path, d.describe()));
+        }
         if cands.is_empty() {
-            self.last_error = "未找到设备（VID 088D / PID 052E·052F）".into();
+            self.last_error = if all.is_empty() {
+                "未枚举到任何 HID 接口".into()
+            } else {
+                format!(
+                    "未找到设备（VID 088D / PID 052E·052F），枚举到 {} 个其他 HID 接口",
+                    all.len()
+                )
+            };
             return false;
         }
-        // prefer wireless (larger PID) then wired
-        cands.sort_by_key(|d| if d.pid == PID_WIRELESS { 0 } else { 1 });
+        // Prefer the vendor-defined collection with a 33-byte report, then
+        // other interfaces sharing the same VID/PID; wired before wireless.
+        cands.sort_by_key(|d| {
+            let (vendor, reports) = d.interface_rank();
+            let wired = if d.pid == PID_WIRED { 0 } else { 1 };
+            (vendor, reports, wired)
+        });
         for cand in cands {
             if let Some(mut dev) = Device::open(&cand.path) {
                 if let Some(info) = dev.handshake(IDENTIFY) {
                     self.push_log(format!(
-                        "connected {} pid={:04X} transport={:?}",
-                        cand.path, cand.pid, dev.transport
+                        "connected {} pid={:04X} transport={:?} identify={:02X?}",
+                        cand.path, cand.pid, dev.transport, info.identify
                     ));
                     self.wired = cand.pid == PID_WIRED;
                     self.dev = Some(dev);
@@ -47,7 +83,10 @@ impl Link {
                     self.last_error.clear();
                     return true;
                 }
+                self.push_log(format!("握手失败: {}", cand.path));
                 dev.close();
+            } else {
+                self.push_log(format!("打开接口失败: {}", cand.path));
             }
         }
         self.last_error = "设备已找到但握手失败".into();
@@ -55,18 +94,27 @@ impl Link {
     }
 
     pub fn disconnect(&mut self) {
-        if let Some(d) = self.dev.as_mut() { d.close(); }
+        if let Some(d) = self.dev.as_mut() {
+            d.close();
+        }
         self.dev = None;
         self.info = None;
     }
 
-    pub fn is_connected(&self) -> bool { self.dev.is_some() }
+    pub fn is_connected(&self) -> bool {
+        self.dev.is_some()
+    }
 
     pub fn refresh(&mut self) {
         if let Some(d) = self.dev.as_mut() {
             match d.sync_info() {
-                Some(i) => { self.info = Some(i); }
-                None => { self.disconnect(); self.last_error = "连接已断开".into(); }
+                Some(i) => {
+                    self.info = Some(i);
+                }
+                None => {
+                    self.disconnect();
+                    self.last_error = "连接已断开".into();
+                }
             }
         }
     }
@@ -146,13 +194,17 @@ impl Link {
         let n = s.dpi_count.clamp(1, 5) as usize;
         for i in 0..n {
             let c = s.dpi_colors[i.min(4)];
-            p[i * 3] = c[0]; p[i * 3 + 1] = c[1]; p[i * 3 + 2] = c[2];
+            p[i * 3] = c[0];
+            p[i * 3 + 1] = c[1];
+            p[i * 3 + 2] = c[2];
         }
         p
     }
 
     pub fn set_dpi_colors(&mut self, s: &Settings) -> bool {
-        if !s.dpi_color_on { return true; }
+        if !s.dpi_color_on {
+            return true;
+        }
         let p = Self::dpi_color_payload(s);
         self.cmd("DPI 颜色", 0x06, 1, 0, &p)
     }
@@ -165,8 +217,13 @@ impl Link {
         let sp = s.led_speed.min(15);
         let on = if s.led_effect == 0 { 0 } else { 1 };
         let cols: [[u8; 3]; 7] = [
-            [255, 0, 0], [255, 128, 0], [255, 255, 0], [0, 255, 0],
-            [0, 160, 255], [80, 80, 255], [200, 0, 255],
+            [255, 0, 0],
+            [255, 128, 0],
+            [255, 255, 0],
+            [0, 255, 0],
+            [0, 160, 255],
+            [80, 80, 255],
+            [200, 0, 255],
         ];
         let mut p: Vec<u8> = vec![s.led_effect, (sp << 4) | on];
         match s.led_effect {
@@ -177,7 +234,11 @@ impl Link {
             }
             3 => p.extend_from_slice(&s.led_color),
             4 | 5 => {}
-            6 => for c in cols { p.extend_from_slice(&c); },
+            6 => {
+                for c in cols {
+                    p.extend_from_slice(&c);
+                }
+            }
             7 => {
                 p.extend_from_slice(&s.led_color);
                 p.extend_from_slice(&s.led_secondary);
@@ -223,20 +284,41 @@ impl Link {
     pub fn set_debounce(&mut self, ms: u8) -> bool {
         self.cmd("去抖", 0x0A, 1, 0, &[Self::debounce_byte(ms)])
     }
-    pub fn lod_payload(lod: u8) -> [u8; 2] { [lod.clamp(1, 3) + 1, 0] }
-
-    pub fn set_lod(&mut self, lod: u8) -> bool { self.cmd("静默高度", 0x09, 1, 0, &Self::lod_payload(lod)) }
-    pub fn set_bool(&mut self, c: u8, on: bool, name: &str) -> bool { self.cmd(name, c, 1, 0, &[on as u8]) }
-    pub fn sleep_payload(min: u8, light_off_move: bool) -> [u8; 2] { [min, light_off_move as u8] }
-    pub fn set_sleep(&mut self, min: u8, light_off_move: bool) -> bool {
-        self.cmd("休眠", 0x0B, 1, 0, &Self::sleep_payload(min, light_off_move))
+    pub fn lod_payload(lod: u8) -> [u8; 2] {
+        [lod.clamp(1, 3) + 1, 0]
     }
-    pub fn set_wakeup(&mut self, on: bool) -> bool { self.cmd("移动唤醒", 0x0C, 1, 0, &[on as u8]) }
+
+    pub fn set_lod(&mut self, lod: u8) -> bool {
+        self.cmd("静默高度", 0x09, 1, 0, &Self::lod_payload(lod))
+    }
+    pub fn set_bool(&mut self, c: u8, on: bool, name: &str) -> bool {
+        self.cmd(name, c, 1, 0, &[on as u8])
+    }
+    pub fn sleep_payload(min: u8, light_off_move: bool) -> [u8; 2] {
+        [min, light_off_move as u8]
+    }
+    pub fn set_sleep(&mut self, min: u8, light_off_move: bool) -> bool {
+        self.cmd(
+            "休眠",
+            0x0B,
+            1,
+            0,
+            &Self::sleep_payload(min, light_off_move),
+        )
+    }
+    pub fn set_wakeup(&mut self, on: bool) -> bool {
+        self.cmd("移动唤醒", 0x0C, 1, 0, &[on as u8])
+    }
 
     /// `CDevSprime::SetKey` payload: matrix index (0-based) followed by the
     /// 24-bit hardware code in little endian order.
     pub fn key_payload(idx: u8, hw: u32) -> Vec<u8> {
-        vec![idx, (hw & 0xFF) as u8, ((hw >> 8) & 0xFF) as u8, ((hw >> 16) & 0xFF) as u8]
+        vec![
+            idx,
+            (hw & 0xFF) as u8,
+            ((hw >> 8) & 0xFF) as u8,
+            ((hw >> 16) & 0xFF) as u8,
+        ]
     }
 
     /// Sends one key binding. Macro keys upload their macro first, matching
@@ -252,7 +334,10 @@ impl Link {
         let hw = match key_hw_value(func, macros) {
             Some(v) => v,
             None => {
-                self.push_log(format!("SetKey: function 0x{:08X} has no hardware code", func));
+                self.push_log(format!(
+                    "SetKey: function 0x{:08X} has no hardware code",
+                    func
+                ));
                 self.last_error = format!("按键 {} 不支持该功能", idx + 1);
                 return false;
             }
@@ -260,7 +345,9 @@ impl Link {
         self.cmd("按键", 0x04, 1, 0, &Self::key_payload(idx, hw))
     }
 
-    pub fn reset(&mut self) -> bool { self.cmd("恢复出厂", 0x0F, 1, 0, &[0xFF]) }
+    pub fn reset(&mut self) -> bool {
+        self.cmd("恢复出厂", 0x0F, 1, 0, &[0xFF])
+    }
 
     /// Best-effort macro push: 48-byte header + 4-byte records (type, code, delay16).
     pub fn macro_buffer(m: &Macro) -> Vec<u8> {
@@ -295,13 +382,22 @@ impl Link {
         let total = pkts.len() as u8;
         let mut ok = true;
         for (i, pkt) in pkts.iter().enumerate() {
-            ok &= self.cmd(&format!("宏数据[{}]", m.slot + 1), 0x0E, total, i as u8, pkt);
+            ok &= self.cmd(
+                &format!("宏数据[{}]", m.slot + 1),
+                0x0E,
+                total,
+                i as u8,
+                pkt,
+            );
         }
         ok
     }
 }
 
-
 pub fn pct_battery(info: &Info) -> u8 {
-    if info.power > 100 { 100 } else { info.power }
+    if info.power > 100 {
+        100
+    } else {
+        info.power
+    }
 }

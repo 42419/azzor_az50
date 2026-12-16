@@ -5,6 +5,7 @@ use tessera_components::column::column;
 use tessera_components::md3::button::button;
 use tessera_components::md3::card::{card, CardVariant};
 use tessera_components::md3::icon::icon;
+use tessera_components::md3::icon_button::icon_button;
 use tessera_components::md3::material_icons::filled;
 use tessera_components::md3::navigation_drawer::{navigation_drawer, navigation_drawer_item};
 use tessera_components::md3::surface::surface;
@@ -13,7 +14,7 @@ use tessera_components::md3::theme::material_theme;
 use tessera_components::row::row;
 use tessera_components::spacer::spacer;
 use tessera_foundation::modifier::ModifierExt as _;
-use tessera_ui::{Color, Dp, Modifier, State, remember, tessera};
+use tessera_ui::{remember, tessera, Color, Dp, Modifier, State};
 
 use super::page_advanced::page_advanced;
 use super::page_buttons::page_buttons;
@@ -22,7 +23,7 @@ use super::page_dpi::page_dpi;
 use super::page_lighting::page_lighting;
 use super::page_macros::page_macros;
 use super::state::*;
-use super::theme::dark_theme;
+use super::theme;
 
 fn nav_icon_svg(page: Page) -> tessera_components::painter::Painter {
     match page {
@@ -38,6 +39,17 @@ fn nav_icon_svg(page: Page) -> tessera_components::painter::Painter {
 fn sidebar(st: State<UiState>, rt: State<Runtime>) {
     let page = st.with(|v| v.page);
     let dev = st.with(|v| v.dev.clone());
+    let dark = st.with(|v| v.is_dark());
+    let ok_dot = if dark {
+        Color::from_rgb_u8(94, 214, 132)
+    } else {
+        Color::from_rgb_u8(22, 128, 68)
+    };
+    let err_dot = if dark {
+        Color::from_rgb_u8(238, 108, 108)
+    } else {
+        Color::from_rgb_u8(190, 45, 45)
+    };
     navigation_drawer()
         .modifier(Modifier::new().width(Dp(236.0)).fill_max_height())
         .accessibility_label("主导航")
@@ -49,7 +61,11 @@ fn sidebar(st: State<UiState>, rt: State<Runtime>) {
                 .children(move || {
                     let dev = dev.clone();
                     row()
-                        .modifier(Modifier::new().fill_max_width().padding_symmetric(Dp(10.0), Dp(4.0)))
+                        .modifier(
+                            Modifier::new()
+                                .fill_max_width()
+                                .padding_symmetric(Dp(10.0), Dp(4.0)),
+                        )
                         .cross_axis_alignment(CrossAxisAlignment::Center)
                         .children(|| {
                             text("AZZOR".to_string()).size(Dp(26.0));
@@ -83,21 +99,26 @@ fn sidebar(st: State<UiState>, rt: State<Runtime>) {
                                         .modifier(Modifier::new())
                                         .cross_axis_alignment(CrossAxisAlignment::Center)
                                         .children(move || {
-                                            text("●".to_string()).size(Dp(16.0)).color(if dev.connected {
-                                                Color::from_rgb_u8(94, 214, 132)
-                                            } else {
-                                                Color::from_rgb_u8(238, 108, 108)
-                                            });
-                                            text(if dev.connected {
-                                                " 已连接"
-                                            } else {
-                                                " 未连接"
-                                            }
-                                            .to_string())
+                                            text("●".to_string()).size(Dp(16.0)).color(
+                                                if dev.connected { ok_dot } else { err_dot },
+                                            );
+                                            text(
+                                                if dev.connected {
+                                                    " 已连接"
+                                                } else {
+                                                    " 未连接"
+                                                }
+                                                .to_string(),
+                                            )
                                             .size(Dp(14.0));
                                         });
                                     let sub = if dev.connected {
-                                        if dev.wired { "USB 有线" } else { "2.4G 无线" }.to_string()
+                                        if dev.wired {
+                                            "USB 有线"
+                                        } else {
+                                            "2.4G 无线"
+                                        }
+                                        .to_string()
                                     } else if dev.error.is_empty() {
                                         "点击「连接设备」".to_string()
                                     } else {
@@ -109,13 +130,19 @@ fn sidebar(st: State<UiState>, rt: State<Runtime>) {
                                     }
                                     let st2 = st;
                                     let rt2 = rt;
-                                    button()
-                                        .tonal()
-                                        .on_click(move || connect(st2, rt2))
-                                        .child(move || {
-                                            text(if dev.connected { "刷新状态" } else { "连接设备" }.to_string())
-                                                .size(Dp(13.0));
-                                        });
+                                    button().tonal().on_click(move || connect(st2, rt2)).child(
+                                        move || {
+                                            text(
+                                                if dev.connected {
+                                                    "刷新状态"
+                                                } else {
+                                                    "连接设备"
+                                                }
+                                                .to_string(),
+                                            )
+                                            .size(Dp(13.0));
+                                        },
+                                    );
                                 });
                         });
                 });
@@ -141,22 +168,20 @@ fn reset_confirm(st: State<UiState>, rt: State<Runtime>) {
                             text("本机配置将恢复为出厂值，并可同步写入鼠标。".to_string())
                                 .size(Dp(14.0));
                             spacer().modifier(Modifier::new().height(Dp(18.0)));
-                            row()
-                                .modifier(Modifier::new())
-                                .children(move || {
-                                    let st1 = st;
-                                    button()
-                                        .text()
-                                        .on_click(move || st1.with_mut(|u| u.confirm_reset = false))
-                                        .child(|| text("取消".to_string()).size(Dp(14.0)));
-                                    spacer().modifier(Modifier::new().width(Dp(10.0)));
-                                    let st2 = st;
-                                    let rt2 = rt;
-                                    button()
-                                        .filled()
-                                        .on_click(move || reset_defaults(st2, rt2))
-                                        .child(|| text("确认恢复".to_string()).size(Dp(14.0)));
-                                });
+                            row().modifier(Modifier::new()).children(move || {
+                                let st1 = st;
+                                button()
+                                    .text()
+                                    .on_click(move || st1.with_mut(|u| u.confirm_reset = false))
+                                    .child(|| text("取消".to_string()).size(Dp(14.0)));
+                                spacer().modifier(Modifier::new().width(Dp(10.0)));
+                                let st2 = st;
+                                let rt2 = rt;
+                                button()
+                                    .filled()
+                                    .on_click(move || reset_defaults(st2, rt2))
+                                    .child(|| text("确认恢复".to_string()).size(Dp(14.0)));
+                            });
                         });
                 });
         });
@@ -167,6 +192,7 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
     let connected = st.with(|v| v.dev.connected);
     let confirming = st.with(|v| v.confirm_reset);
     let toast = st.with(|v| v.toast.clone());
+    let dark = st.with(|v| v.is_dark());
     let (title, sub) = page.title_sub();
 
     column()
@@ -175,7 +201,11 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
         .children(move || {
             let toast = toast.clone();
             row()
-                .modifier(Modifier::new().fill_max_width().padding_symmetric(Dp(28.0), Dp(18.0)))
+                .modifier(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding_symmetric(Dp(28.0), Dp(18.0)),
+                )
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .children(move || {
                     let toast = toast.clone();
@@ -190,6 +220,28 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
                         text(toast.clone()).size(Dp(13.0));
                         spacer().modifier(Modifier::new().width(Dp(14.0)));
                     }
+                    let st_theme = st;
+                    icon_button()
+                        .filled_tonal()
+                        .icon(if dark {
+                            filled::LIGHT_MODE_SVG
+                        } else {
+                            filled::DARK_MODE_SVG
+                        })
+                        .accessibility_label(if dark {
+                            "切换到浅色主题"
+                        } else {
+                            "切换到深色主题"
+                        })
+                        .on_click(move || toggle_theme(st_theme));
+                    spacer().modifier(Modifier::new().width(Dp(6.0)));
+                    let st_palette = st;
+                    icon_button()
+                        .filled_tonal()
+                        .icon(filled::PALETTE_SVG)
+                        .accessibility_label("切换主题配色")
+                        .on_click(move || cycle_palette(st_palette));
+                    spacer().modifier(Modifier::new().width(Dp(12.0)));
                     let st1 = st;
                     button()
                         .tonal()
@@ -205,7 +257,12 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
                         .child(|| text("应用到鼠标".to_string()).size(Dp(14.0)));
                 });
             column()
-                .modifier(Modifier::new().fill_max_width().weight(1.0).padding_symmetric(Dp(28.0), Dp(4.0)))
+                .modifier(
+                    Modifier::new()
+                        .fill_max_width()
+                        .weight(1.0)
+                        .padding_symmetric(Dp(28.0), Dp(4.0)),
+                )
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .children(move || {
                     if confirming {
@@ -228,17 +285,29 @@ fn main_area(st: State<UiState>, rt: State<Runtime>) {
 pub fn app() {
     let st = remember(UiState::new);
     let rt = remember(Runtime::new);
-    material_theme().theme(dark_theme).child(move || {
-        surface()
-            .modifier(Modifier::new().fill_max_size())
-            .child(move || {
-                row()
-                    .modifier(Modifier::new().fill_max_size())
-                    .cross_axis_alignment(CrossAxisAlignment::Start)
-                    .children(move || {
-                        sidebar(st, rt);
-                        main_area(st, rt);
-                    });
-            });
-    });
+    let watcher = remember(|| theme::start_theme_watcher(st));
+    watcher.with(|_| ());
+    // Subscribe the root to appearance changes and resolve the theme inside
+    // the callback: Tessera keeps callback handles stable across rebuilds, so
+    // the callback must read live state instead of capturing a snapshot.
+    let _ = st.with(|v| (v.prefs, v.system_dark));
+    material_theme()
+        .theme(move || {
+            let prefs = st.with(|v| v.prefs);
+            let system_dark = st.with(|v| v.system_dark);
+            theme::build_theme(prefs, system_dark)
+        })
+        .child(move || {
+            surface()
+                .modifier(Modifier::new().fill_max_size())
+                .child(move || {
+                    row()
+                        .modifier(Modifier::new().fill_max_size())
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .children(move || {
+                            sidebar(st, rt);
+                            main_area(st, rt);
+                        });
+                });
+        });
 }

@@ -7,6 +7,7 @@
 use tessera_components::image::ImageData;
 use tessera_ui::State;
 
+use super::theme::{self, ThemeMode, UiPrefs, PALETTES};
 use crate::device::Link;
 use crate::model::*;
 
@@ -26,8 +27,18 @@ pub const NAV: [(Page, &str, &str, &str); 6] = [
     (Page::Dpi, "灵敏度 DPI", "DPI", "5 档可调，200 – 12000 DPI"),
     (Page::Lighting, "灯效", "LIGHTING", "灯效模式、速度与颜色"),
     (Page::Buttons, "按键功能", "BUTTONS", "为每个按键指定功能"),
-    (Page::Macros, "宏编辑器", "MACROS", "录制并下发按键序列到鼠标"),
-    (Page::Advanced, "高级设置", "ADVANCED", "回报率、去抖、静默高度等"),
+    (
+        Page::Macros,
+        "宏编辑器",
+        "MACROS",
+        "录制并下发按键序列到鼠标",
+    ),
+    (
+        Page::Advanced,
+        "高级设置",
+        "ADVANCED",
+        "回报率、去抖、静默高度等",
+    ),
 ];
 
 impl Page {
@@ -45,7 +56,9 @@ impl Page {
 pub const RATES: [u16; 4] = [125, 250, 500, 1000];
 
 /// LED effect names indexed by their wire mode.
-pub const EFFECTS: [&str; 8] = ["关闭", "常亮", "呼吸", "彩虹", "反应", "流光", "多彩", "双色"];
+pub const EFFECTS: [&str; 8] = [
+    "关闭", "常亮", "呼吸", "彩虹", "反应", "流光", "多彩", "双色",
+];
 
 /// Quick-pick colour presets shown under the colour sliders.
 pub const PRESETS: [[u8; 3]; 9] = [
@@ -106,6 +119,8 @@ pub struct UiState {
     pub dev: DevView,
     pub log: Vec<String>,
     pub mouse_img: Option<ImageData>,
+    pub prefs: UiPrefs,
+    pub system_dark: bool,
 }
 
 impl UiState {
@@ -123,7 +138,17 @@ impl UiState {
             dev: DevView::default(),
             log: Vec::new(),
             mouse_img: crate::ui::widgets::mouse_image(),
+            prefs: theme::load_prefs(),
+            system_dark: theme::system_prefers_dark().unwrap_or(true),
         }
+    }
+
+    pub fn palette_index(&self) -> usize {
+        self.prefs.palette_index()
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.prefs.is_dark(self.system_dark)
     }
 }
 
@@ -154,7 +179,11 @@ fn pull(st: State<UiState>, rt: State<Runtime>) {
             online: info.map(|i| i.online).unwrap_or(false),
             fw: info.map(|i| i.fw).unwrap_or(0),
             identify: info
-                .map(|i| String::from_utf8_lossy(&i.identify).trim_end_matches('\0').to_string())
+                .map(|i| {
+                    String::from_utf8_lossy(&i.identify)
+                        .trim_end_matches('\0')
+                        .to_string()
+                })
                 .unwrap_or_default(),
             transport: transport.to_string(),
             error: l.last_error.clone(),
@@ -180,7 +209,14 @@ pub fn connect(st: State<UiState>, rt: State<Runtime>) {
     });
     pull(st, rt);
     let ok = st.with(|s| s.dev.connected);
-    toast(st, if ok { "设备已连接" } else { "未找到设备，请检查接收器或数据线" });
+    toast(
+        st,
+        if ok {
+            "设备已连接"
+        } else {
+            "未找到设备，请检查接收器或数据线"
+        },
+    );
 }
 
 pub fn apply_all(st: State<UiState>, rt: State<Runtime>) {
@@ -195,7 +231,14 @@ pub fn apply_all(st: State<UiState>, rt: State<Runtime>) {
     });
     save(&snapshot);
     pull(st, rt);
-    toast(st, if ok { "已应用到鼠标并保存" } else { "部分设置下发失败" });
+    toast(
+        st,
+        if ok {
+            "已应用到鼠标并保存"
+        } else {
+            "部分设置下发失败"
+        },
+    );
 }
 
 pub fn save_local(st: State<UiState>) {
@@ -226,6 +269,60 @@ pub fn reset_defaults(st: State<UiState>, rt: State<Runtime>) {
     toast(st, "已恢复默认设置");
 }
 
+fn persist_prefs(st: State<UiState>) {
+    let prefs = st.with(|u| u.prefs);
+    theme::save_prefs(&prefs);
+}
+
+pub fn set_theme_mode(st: State<UiState>, mode: ThemeMode) {
+    let changed = st.with_mut(|u| {
+        if u.prefs.mode == mode {
+            false
+        } else {
+            u.prefs.mode = mode;
+            true
+        }
+    });
+    if changed {
+        persist_prefs(st);
+        toast(st, &format!("主题模式：{}", mode.label()));
+    }
+}
+
+pub fn toggle_theme(st: State<UiState>) {
+    let dark_now = st.with(|u| u.is_dark());
+    let target = if dark_now {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    };
+    st.with_mut(|u| u.prefs.mode = target);
+    persist_prefs(st);
+    toast(st, &format!("已切换为{}主题", target.label()));
+}
+
+pub fn set_palette(st: State<UiState>, index: usize) {
+    let index = index.min(PALETTES.len() - 1);
+    let changed = st.with_mut(|u| {
+        let next = index as u8;
+        if u.prefs.palette == next {
+            false
+        } else {
+            u.prefs.palette = next;
+            true
+        }
+    });
+    if changed {
+        persist_prefs(st);
+        toast(st, &format!("主题配色：{}", PALETTES[index].name));
+    }
+}
+
+pub fn cycle_palette(st: State<UiState>) {
+    let current = st.with(|u| u.palette_index());
+    set_palette(st, (current + 1) % PALETTES.len());
+}
+
 pub fn push_macro(st: State<UiState>, rt: State<Runtime>, idx: usize) {
     let m = st.with(|s| s.s.macros.get(idx).cloned());
     let ok = match m {
@@ -233,7 +330,14 @@ pub fn push_macro(st: State<UiState>, rt: State<Runtime>, idx: usize) {
         None => false,
     };
     pull(st, rt);
-    toast(st, if ok { "宏已下发" } else { "宏下发失败（请先连接设备）" });
+    toast(
+        st,
+        if ok {
+            "宏已下发"
+        } else {
+            "宏下发失败（请先连接设备）"
+        },
+    );
 }
 
 pub fn set_rate_now(st: State<UiState>, rt: State<Runtime>, rate: u16) {

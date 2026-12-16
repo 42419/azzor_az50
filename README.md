@@ -12,6 +12,7 @@
 | 按键功能 | ![按键](docs/screenshots/04-buttons.png) |
 | 宏编辑器 | ![宏](docs/screenshots/05-macros.png) |
 | 高级设置 | ![高级](docs/screenshots/06-advanced.png) |
+| 浅色主题 | ![浅色](docs/screenshots/07-light-theme.png) |
 
 > 截图由 Linux 预览构建（同一份 Rust 源码 + Tessera；软件 Vulkan 渲染）实机操作截取。Windows 上使用系统的微软雅黑字体与 GPU 渲染。
 
@@ -29,6 +30,7 @@
 * 设置自动保存到 `%APPDATA%\AZZOR\settings.ini`，下次启动自动载入。
 * 「应用到鼠标」按原版 `CDevDM::ApplySetting` 的顺序写入全部设置；未连接时可离线编辑，连接后一次写入。
 * 恢复出厂发送 `0x0F [0xFF]` 并回写默认配置。
+* 外观与主题：支持**跟随系统明暗主题**（Windows 读取 `AppsUseLightTheme` 注册表项）、手动切换浅色/深色，以及 6 套 Material 配色预设（蔚蓝 / 青翠 / 紫罗兰 / 玫瑰 / 琥珀 / 石墨）；偏好保存在 `%APPDATA%\AZZOR\appearance.ini`。系统主题轮询运行在 UI 调度任务中，切换系统主题后无需鼠标操作即可自动重绘。
 
 ## 使用
 
@@ -58,6 +60,14 @@ AZZOR_SELFTEST=1 ./target/x86_64-unknown-linux-gnu/debug/AZZOR
 ```
 
 `build.rs` 在 MSVC 下自动定位 `rc.exe` 编译 `app.rc`（图标 + 版本信息），GNU 工具链用 `windres`；资源工具缺失时只跳过资源不阻断构建。
+
+## HID 枚举与连接（对照原版 `FindOurDevice` / `0x17260` / `0x17320`）
+
+* 原版用 `SetupDiGetClassDevsW(HID GUID)` 枚举**全部** HID 接口并记录 `VID/PID/UsagePage/Usage/F,I,O 报告长度`，不会用 `InputReportByteLength >= 33` 预过滤；本版同样枚举全部接口，再在连接阶段筛选 `VID 088D / PID 052E·052F`。
+* 修正了 x64 下的关键 FFI 错误：`SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize` 在 64 位必须为 **8**（32 位为 6），之前硬编码 6 会导致 `SetupDiGetDeviceInterfaceDetailW` 对每个接口都失败，从而使界面提示“未找到设备”。`DevicePath` 在两种位宽下都紧跟 DWORD 偏移 4。
+* 修正 `HIDP_CAPS` 中 10 个 `Number*` 字段为 `USHORT`（与 Win32 头文件及原版偏移 `0x2E/0x34/0x3A/0x3C` 一致）。
+* 复合设备下多个 HID 集合共享同一 VID/PID时，优先尝试 vendor-defined 集合（`UsagePage >= 0xFF00`）及带 33 字节报告（优先 Feature Report）的接口，再依次握手所有匹配接口。
+* 通信日志会列出枚举到的每个 HID 接口（`id / usagePage / usage / F,I,O`）以及“打开接口失败 / 握手失败”的具体路径，便于真机排查。
 
 ## 逆向得到的协议（已按原版逐字节核对）
 
@@ -118,17 +128,17 @@ azzor/
 ├─ docs/screenshots/           # 实机运行截图
 ├─ src/
 │  ├─ main.rs                  # 入口：AZZOR_SELFTEST=1 跑无窗口自检；否则启动 Tessera 窗口（Windows 下调整初始窗口 1180×800）
-│  ├─ hid.rs                   # Windows HID 枚举 + Feature Report 收发/轮询/状态码
+│  ├─ hid.rs                   # Windows HID 枚举（x64 cbSize/完整 HIDP_CAPS）+ Feature/Interrupt 收发/握手
 │  ├─ hid_linux.rs             # Linux 预览构建用的空桩，保证同一份 UI 可编译运行
 │  ├─ device.rs                # 高层协议：纯函数 payload 编码 + Link 命令封装
 │  ├─ model.rs                 # 设置模型、按键功能表、硬件码转换、INI 持久化（含旧版 ID 迁移）
-│  ├─ selftest.rs              # 89 项无硬件自检（协议编码/转换表/持久化）
+│  ├─ selftest.rs              # 105 项无硬件自检（协议编码/转换表/持久化/主题/HID 布局）
 │  ├─ ini.rs / fileio.rs / util.rs / png.rs / asset.rs
 │  ├─ sys.rs                   # 极简 Win32 FFI（user32/kernel32/hid/setupapi）
 │  └─ ui/
 │     ├─ app.rs                # 应用壳：导航抽屉 + 顶栏 + 页面路由
 │     ├─ state.rs              # UiState / Runtime 与连接、应用、保存等动作
-│     ├─ theme.rs              # MaterialTheme::from_seed 深色主题
+│     ├─ theme.rs              # 系统/手动明暗主题、6 套配色预设、appearance.ini、UI 任务轮询
 │     ├─ widgets.rs            # 通用组件：section / kv_row / 鼠标图解码
 │     └─ page_*.rs             # 六个页面，只负责布局
 ```
@@ -139,6 +149,6 @@ azzor/
 
 ## 已知边界
 
-* 开发环境没有实体 AZ50 鼠标：协议字节布局来自对原版 `CBMouse.exe` 的逐指令反汇编，并由 89 项无硬件自检与 Windows CI 回归；若个别功能在真机上无反应，优先检查下方两项推断值。
+* 协议字节布局来自对原版 `CBMouse.exe` 的逐指令反汇编，并由 105 项无硬件自检与 Windows CI 回归。HID 枚举已改为与原版一致的全量枚举 + x64 正确布局；若真机仍无法连接，请打开程序内「通信日志」查看枚举到的 HID 接口与失败原因。
 * 宏的 680 字节缓冲布局（48 字节头 + 158×4 字节动作记录）沿用前期逆向推断；`0x0E` 的发送方式（`[bufferID]` 前缀 + 26 字节分包）已与原版 `SetMacro` / `AccessData` 对齐。
 * 原版灯效模式编号到界面文案的映射（`effect → nMode`）按模式分支顺序对应；`MS.ini` 的 `light` 字段在默认配置中为 0/1，本版用「非关闭模式 = 1」下发。

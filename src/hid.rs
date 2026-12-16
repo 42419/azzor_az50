@@ -20,6 +20,17 @@ const BUSY_RETRY_MS: u32 = 100;
 const MAX_POLLS: usize = 3;
 const IO_TIMEOUT_MS: u32 = 1000;
 const READ_TIMEOUT_MS: u32 = 500;
+/// Access mask used by the stock tool when opening an interface just to read
+/// its HID metadata. Opening with `GENERIC_READ | GENERIC_WRITE` can fail on
+/// keyboard/mouse collections that another driver has claimed.
+const METADATA_ACCESS: u32 = 0x0012_019F;
+/// `sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)`: 8 on 64-bit Windows, 6 on
+/// 32-bit. Passing the 32-bit value on x64 makes every detail query fail.
+pub const DETAIL_CBSIZE: u32 = if cfg!(target_pointer_width = "64") {
+    8
+} else {
+    6
+};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Transport {
@@ -27,11 +38,52 @@ pub enum Transport {
     Interrupt,
 }
 
-/// One HID interface found during enumeration.
+/// One HID interface found during enumeration, with the caps the stock tool
+/// logs (`id=vid_pid, ug=usagePage_usage, F/I/O lengths`).
+#[derive(Clone, Debug)]
 pub struct DeviceRef {
     pub path: String,
     pub vid: u16,
     pub pid: u16,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub input_len: u16,
+    pub output_len: u16,
+    pub feature_len: u16,
+}
+
+impl DeviceRef {
+    /// Vendor-defined HID collections are where the AZ50 exposes its 33-byte
+    /// command reports; standard mouse/keyboard collections share the same
+    /// VID/PID on the composite device and must be tried last.
+    pub fn interface_rank(&self) -> (u8, u8) {
+        let vendor = if self.usage_page >= 0xFF00 { 0 } else { 1 };
+        let long_feature = self.feature_len as usize >= REPORT_LEN;
+        let long_io =
+            self.input_len as usize >= REPORT_LEN || self.output_len as usize >= REPORT_LEN;
+        let reports = if long_feature {
+            0
+        } else if long_io {
+            1
+        } else {
+            2
+        };
+        (vendor, reports)
+    }
+
+    /// Short diagnostic description used in the communication log.
+    pub fn describe(&self) -> String {
+        format!(
+            "id={:04X}_{:04X} usagePage=0x{:04X} usage=0x{:02X} F={} I={} O={}",
+            self.vid,
+            self.pid,
+            self.usage_page,
+            self.usage,
+            self.feature_len,
+            self.input_len,
+            self.output_len
+        )
+    }
 }
 
 pub struct Device {
@@ -54,10 +106,17 @@ pub struct Info {
 }
 
 impl Device {
-    /// Lists every present HID interface with at least one 33-byte input report.
+    /// Lists every present HID interface. No report-length filter is applied
+    /// here: the stock tool enumerates and records all HID collections and
+    /// leaves interface selection to the connection step.
     pub fn enumerate() -> Vec<DeviceRef> {
         unsafe {
-            let mut guid = GUID { d1: 0, d2: 0, d3: 0, d4: [0; 8] };
+            let mut guid = GUID {
+                d1: 0,
+                d2: 0,
+                d3: 0,
+                d4: [0; 8],
+            };
             HidD_GetHidGuid(&mut guid);
             let set = SetupDiGetClassDevsW(
                 &guid,
@@ -94,7 +153,7 @@ impl Device {
                     continue;
                 }
                 let mut buf = vec![0u8; need as usize];
-                (*(buf.as_mut_ptr() as *mut u32)) = 6; // cbSize for 64-bit
+                ptr::write_unaligned(buf.as_mut_ptr() as *mut u32, DETAIL_CBSIZE);
                 if SetupDiGetDeviceInterfaceDetailW(
                     set,
                     &mut did,
@@ -106,17 +165,37 @@ impl Device {
                 {
                     continue;
                 }
-                let path_ptr = buf[4..].as_ptr() as *const u16;
-                let path = read_wide(path_ptr);
-                let h = CreateFileW(
+                // DevicePath follows the DWORD cbSize immediately on both
+                // 32-bit and 64-bit Windows (offset 4); only the struct size
+                // differs because of trailing alignment padding.
+                let path_ptr = buf.as_ptr().add(4) as *const u16;
+                let max_chars = buf.len().saturating_sub(4) / 2;
+                let path = read_wide_bounded(path_ptr, max_chars);
+                if path.is_empty() {
+                    continue;
+                }
+                let mut h = CreateFileW(
                     path_ptr,
-                    GENERIC_READ | GENERIC_WRITE,
+                    METADATA_ACCESS,
                     FILE_SHARE_READ | FILE_SHARE_WRITE,
                     ptr::null_mut(),
                     OPEN_EXISTING,
                     0,
                     ptr::null_mut(),
                 );
+                if h == INVALID_HANDLE_VALUE {
+                    // Some collections deny read access; metadata queries
+                    // also work on a zero-access handle.
+                    h = CreateFileW(
+                        path_ptr,
+                        0,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        ptr::null_mut(),
+                        OPEN_EXISTING,
+                        0,
+                        ptr::null_mut(),
+                    );
+                }
                 if h == INVALID_HANDLE_VALUE {
                     continue;
                 }
@@ -133,8 +212,17 @@ impl Device {
                     HidD_FreePreparsedData(pp);
                 }
                 CloseHandle(h);
-                if ok && ok3 && (caps.InputReportByteLength as usize) >= REPORT_LEN {
-                    out.push(DeviceRef { path, vid: attrs.VendorID, pid: attrs.ProductID });
+                if ok && ok3 {
+                    out.push(DeviceRef {
+                        path,
+                        vid: attrs.VendorID,
+                        pid: attrs.ProductID,
+                        usage_page: caps.UsagePage,
+                        usage: caps.Usage,
+                        input_len: caps.InputReportByteLength,
+                        output_len: caps.OutputReportByteLength,
+                        feature_len: caps.FeatureReportByteLength,
+                    });
                 }
             }
             SetupDiDestroyDeviceInfoList(set);
@@ -157,7 +245,12 @@ impl Device {
                 return None;
             }
             let ev = CreateEventW(ptr::null_mut(), 1, 0, ptr::null());
-            Some(Device { handle: h, transport: Transport::Feature, seq: 0, ev })
+            Some(Device {
+                handle: h,
+                transport: Transport::Feature,
+                seq: 0,
+                ev,
+            })
         }
     }
 
@@ -171,7 +264,13 @@ impl Device {
     }
 
     /// Sends one command and returns the reply payload on success.
-    pub fn transact(&mut self, cmd: u8, sub: u8, param: u8, payload: &[u8]) -> Result<Vec<u8>, u32> {
+    pub fn transact(
+        &mut self,
+        cmd: u8,
+        sub: u8,
+        param: u8,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, u32> {
         match self.transport {
             Transport::Feature => self.feature(cmd, sub, param, payload),
             Transport::Interrupt => self.interrupt(cmd, sub, payload),
@@ -189,7 +288,12 @@ impl Device {
             buf[6] = n as u8;
             buf[7..7 + n].copy_from_slice(&payload[..n]);
             self.seq = self.seq.wrapping_add(1);
-            if HidD_SetFeature(self.handle, buf.as_mut_ptr() as *mut c_void, REPORT_LEN as u32) == 0 {
+            if HidD_SetFeature(
+                self.handle,
+                buf.as_mut_ptr() as *mut c_void,
+                REPORT_LEN as u32,
+            ) == 0
+            {
                 return Err(1);
             }
             // The stock driver waits 25 ms (15 ms for identify) after a
@@ -199,7 +303,12 @@ impl Device {
             for attempt in 0..MAX_POLLS {
                 let mut rb = [0u8; REPORT_LEN];
                 rb[0] = REPORT_ID;
-                if HidD_GetFeature(self.handle, rb.as_mut_ptr() as *mut c_void, REPORT_LEN as u32) == 0 {
+                if HidD_GetFeature(
+                    self.handle,
+                    rb.as_mut_ptr() as *mut c_void,
+                    REPORT_LEN as u32,
+                ) == 0
+                {
                     return Err(1);
                 }
                 match rb[3] {
@@ -289,7 +398,12 @@ impl Device {
         self.wait_overlapped(&mut ov, READ_TIMEOUT_MS, &mut got)
     }
 
-    unsafe fn wait_overlapped(&mut self, ov: &mut OVERLAPPED, timeout_ms: u32, transferred: &mut u32) -> bool {
+    unsafe fn wait_overlapped(
+        &mut self,
+        ov: &mut OVERLAPPED,
+        timeout_ms: u32,
+        transferred: &mut u32,
+    ) -> bool {
         if WaitForSingleObject(self.ev, timeout_ms) != 0 {
             CancelIo(self.handle);
             return false;
@@ -298,13 +412,15 @@ impl Device {
     }
 
     /// Probes both transports; keeps the one whose identify reply matches.
-    pub fn handshake(&mut self, identify: [u8; 4]) -> Option<Info> {
+    pub fn handshake(&mut self, _identify: [u8; 4]) -> Option<Info> {
         for t in [Transport::Feature, Transport::Interrupt] {
             self.transport = t;
             if let Ok(p) = self.transact(0x30, 1, 0, &[]) {
                 if let Some(info) = parse_info(&p) {
-                    let ident_ok = identify == [0, 0, 0, 0] || info.identify == identify;
-                    if ident_ok || p.iter().any(|b| *b != 0) {
+                    // The stock parser does not validate an identify string;
+                    // it accepts any successful 0x30 reply. Require a non-zero
+                    // identify field so a stray zeroed report cannot pass.
+                    if info.identify != [0, 0, 0, 0] {
                         return Some(info);
                     }
                 }
@@ -314,7 +430,9 @@ impl Device {
     }
 
     pub fn sync_info(&mut self) -> Option<Info> {
-        self.transact(0x30, 1, 0, &[]).ok().and_then(|p| parse_info(&p))
+        self.transact(0x30, 1, 0, &[])
+            .ok()
+            .and_then(|p| parse_info(&p))
     }
 }
 
@@ -338,10 +456,11 @@ fn parse_info(p: &[u8]) -> Option<Info> {
     })
 }
 
-fn read_wide(p: *const u16) -> String {
+fn read_wide_bounded(p: *const u16, max: usize) -> String {
     unsafe {
         let mut n = 0usize;
-        while *p.add(n) != 0 && n < 512 {
+        let limit = max.min(512);
+        while n < limit && *p.add(n) != 0 {
             n += 1;
         }
         let s = core::slice::from_raw_parts(p, n);

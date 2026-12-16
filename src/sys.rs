@@ -6,7 +6,6 @@
 //! spelling (`HWND`, `HANDLE`, …).
 
 #![cfg_attr(not(windows), allow(dead_code))]
-
 #![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
 
 use core::ffi::c_void;
@@ -20,6 +19,54 @@ pub type HANDLE = *mut c_void;
 extern "system" {
     pub fn FindWindowW(cls: *const u16, title: *const u16) -> HWND;
     pub fn SetWindowPos(h: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+}
+
+// ---- advapi32 -------------------------------------------------------------
+
+pub type HKEY = *mut c_void;
+
+/// Predefined registry root `HKEY_CURRENT_USER` (sign-extended `LONG`).
+pub const HKEY_CURRENT_USER: HKEY = (-2147483647isize) as HKEY;
+pub const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+#[cfg_attr(windows, link(name = "advapi32"))]
+extern "system" {
+    pub fn RegGetValueW(
+        hkey: HKEY,
+        subkey: *const u16,
+        value: *const u16,
+        flags: u32,
+        ty: *mut u32,
+        data: *mut c_void,
+        size: *mut u32,
+    ) -> i32;
+}
+
+/// Reads `AppsUseLightTheme` from the current user's personalisation key.
+///
+/// Returns `Some(true)` for light app mode, `Some(false)` for dark, and
+/// `None` when the value is unavailable.
+pub fn apps_use_light_theme() -> Option<bool> {
+    let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value = wide("AppsUseLightTheme");
+    let mut data: u32 = 0;
+    let mut size = core::mem::size_of::<u32>() as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            core::ptr::null_mut(),
+            &mut data as *mut u32 as *mut c_void,
+            &mut size,
+        )
+    };
+    if rc == 0 {
+        Some(data != 0)
+    } else {
+        None
+    }
 }
 
 // ---- kernel32 -------------------------------------------------------------
@@ -36,7 +83,13 @@ extern "system" {
         tmpl: HANDLE,
     ) -> HANDLE;
     pub fn ReadFile(h: HANDLE, buf: *mut c_void, n: u32, read: *mut u32, ov: *mut c_void) -> i32;
-    pub fn WriteFile(h: HANDLE, buf: *const c_void, n: u32, written: *mut u32, ov: *mut c_void) -> i32;
+    pub fn WriteFile(
+        h: HANDLE,
+        buf: *const c_void,
+        n: u32,
+        written: *mut u32,
+        ov: *mut c_void,
+    ) -> i32;
     pub fn CloseHandle(h: HANDLE) -> i32;
     pub fn GetLastError() -> u32;
     pub fn CreateEventW(a: *mut c_void, manual: i32, init: i32, name: *const u16) -> HANDLE;
@@ -99,16 +152,16 @@ pub struct HIDP_CAPS {
     pub OutputReportByteLength: u16,
     pub FeatureReportByteLength: u16,
     pub Reserved: [u16; 17],
-    pub NumberLinkCollectionNodes: u32,
-    pub NumberInputButtonCaps: u32,
-    pub NumberInputValueCaps: u32,
-    pub NumberInputDataIndices: u32,
-    pub NumberOutputButtonCaps: u32,
-    pub NumberOutputValueCaps: u32,
-    pub NumberOutputDataIndices: u32,
-    pub NumberFeatureButtonCaps: u32,
-    pub NumberFeatureValueCaps: u32,
-    pub NumberFeatureDataIndices: u32,
+    pub NumberLinkCollectionNodes: u16,
+    pub NumberInputButtonCaps: u16,
+    pub NumberInputValueCaps: u16,
+    pub NumberInputDataIndices: u16,
+    pub NumberOutputButtonCaps: u16,
+    pub NumberOutputValueCaps: u16,
+    pub NumberOutputDataIndices: u16,
+    pub NumberFeatureButtonCaps: u16,
+    pub NumberFeatureValueCaps: u16,
+    pub NumberFeatureDataIndices: u16,
 }
 
 // ---- setupapi.dll ---------------------------------------------------------
@@ -166,6 +219,12 @@ pub struct OVERLAPPED {
 
 impl OVERLAPPED {
     pub fn new(event: HANDLE) -> OVERLAPPED {
-        OVERLAPPED { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event }
+        OVERLAPPED {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            event,
+        }
     }
 }

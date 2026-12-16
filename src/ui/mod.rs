@@ -8,7 +8,7 @@ mod page_dpi;
 mod page_lighting;
 mod page_macros;
 pub mod state;
-mod theme;
+pub mod theme;
 pub mod widgets;
 
 pub use app::app;

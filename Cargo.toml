@@ -8,6 +8,7 @@ description = "AZZOR AZ50 mouse configuration utility"
 tessera-ui = "4.0.0"
 tessera-components = "4.1.0"
 tessera-foundation = "0.1.1"
+tokio = { version = "1", features = ["time"] }
 
 [profile.release]
 opt-level = "z"

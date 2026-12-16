@@ -70,9 +70,9 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                                 .children(move || {
                                     let img = img.clone();
                                     if let Some(im) = img.clone() {
-                                        image()
-                                            .painter(im)
-                                            .modifier(Modifier::new().width(Dp(140.0)).height(Dp(259.0)));
+                                        image().painter(im).modifier(
+                                            Modifier::new().width(Dp(140.0)).height(Dp(259.0)),
+                                        );
                                     }
                                     text("AZZOR AZ50 无线游戏鼠标".to_string()).size(Dp(14.0));
                                 });
@@ -97,7 +97,11 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                                 "电池供电".to_string()
                             };
                             let connection = if dev.connected {
-                                let channel = if dev.wired { "USB 有线" } else { "2.4G 无线" };
+                                let channel = if dev.wired {
+                                    "USB 有线"
+                                } else {
+                                    "2.4G 无线"
+                                };
                                 if dev.online {
                                     channel.to_string()
                                 } else {
@@ -153,13 +157,11 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                                         .iter()
                                         .filter(|k| **k != FN_LEFT && **k != FN_RIGHT)
                                         .count();
-                                    kv_row()
-                                        .label("DPI 档位")
-                                        .value(format!(
-                                            "{} / 5 档 · 当前第 {} 档",
-                                            s.dpi_count,
-                                            s.dpi_active + 1
-                                        ));
+                                    kv_row().label("DPI 档位").value(format!(
+                                        "{} / 5 档 · 当前第 {} 档",
+                                        s.dpi_count,
+                                        s.dpi_active + 1
+                                    ));
                                     kv_row().label("灯效").value(format!(
                                         "{} · 速度 {}",
                                         effect_name(s.led_effect),
@@ -194,14 +196,18 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                                                 .on_click(move || {
                                                     st2.with_mut(|v| v.confirm_reset = true)
                                                 })
-                                                .child(|| text("恢复出厂".to_string()).size(Dp(14.0)));
+                                                .child(|| {
+                                                    text("恢复出厂".to_string()).size(Dp(14.0))
+                                                });
                                             spacer().modifier(Modifier::new().width(Dp(10.0)));
                                             button()
                                                 .text()
                                                 .on_click(move || {
                                                     st2.with_mut(|v| v.log_open = !v.log_open)
                                                 })
-                                                .child(|| text("通信日志".to_string()).size(Dp(14.0)));
+                                                .child(|| {
+                                                    text("通信日志".to_string()).size(Dp(14.0))
+                                                });
                                         });
                                 });
                             if log_open {
@@ -212,7 +218,11 @@ pub fn page_device(st: State<UiState>, rt: State<Runtime>) {
                                     .content(move || {
                                         let logs = logs.clone();
                                         column()
-                                            .modifier(Modifier::new().fill_max_width().padding_all(Dp(14.0)))
+                                            .modifier(
+                                                Modifier::new()
+                                                    .fill_max_width()
+                                                    .padding_all(Dp(14.0)),
+                                            )
                                             .cross_axis_alignment(CrossAxisAlignment::Start)
                                             .children(move || {
                                                 let logs = logs.clone();

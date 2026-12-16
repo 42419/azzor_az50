@@ -6,7 +6,7 @@ use tessera_components::image::ImageData;
 use tessera_components::md3::card::{card, CardVariant};
 use tessera_components::md3::text::text;
 use tessera_foundation::modifier::ModifierExt as _;
-use tessera_ui::{Dp, Modifier, RenderSlot, tessera};
+use tessera_ui::{tessera, Dp, Modifier, RenderSlot};
 
 /// A filled card with an optional title / subtitle and body content.
 #[tessera]
@@ -40,10 +40,7 @@ pub fn section(
 
 /// Page heading: large title with a muted subtitle.
 #[tessera]
-pub fn page_header(
-    #[prop(into)] title: Option<String>,
-    #[prop(into)] subtitle: Option<String>,
-) {
+pub fn page_header(#[prop(into)] title: Option<String>, #[prop(into)] subtitle: Option<String>) {
     column()
         .modifier(Modifier::new().fill_max_width())
         .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -61,11 +58,14 @@ pub fn page_header(
 #[tessera]
 pub fn kv_row(#[prop(into)] label: Option<String>, #[prop(into)] value: Option<String>) {
     tessera_components::row::row()
-        .modifier(Modifier::new().fill_max_width().padding_symmetric(Dp(0.0), Dp(6.0)))
+        .modifier(
+            Modifier::new()
+                .fill_max_width()
+                .padding_symmetric(Dp(0.0), Dp(6.0)),
+        )
         .children(move || {
             text(label.clone().unwrap_or_default()).size(Dp(14.0));
-            tessera_components::spacer::spacer()
-                .modifier(Modifier::new().weight(1.0));
+            tessera_components::spacer::spacer().modifier(Modifier::new().weight(1.0));
             text(value.clone().unwrap_or_default()).size(Dp(14.0));
         });
 }

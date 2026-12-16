@@ -16,10 +16,9 @@ use tessera_ui::{Dp, Modifier, State};
 use super::state::*;
 use super::theme::rgb;
 use super::widgets::section;
-use crate::util::{CHANNEL_LABELS, hex};
+use crate::util::{hex, CHANNEL_LABELS};
 
 pub fn page_lighting(st: State<UiState>) {
-
     column()
         .modifier(Modifier::new().fill_max_size())
         .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -66,7 +65,8 @@ pub fn page_lighting(st: State<UiState>) {
                                                 .steps(16)
                                                 .modifier(Modifier::new().weight(1.0))
                                                 .on_change(move |x| {
-                                                    let v = (x.clamp(0.0, 1.0) * 15.0).round() as u8;
+                                                    let v =
+                                                        (x.clamp(0.0, 1.0) * 15.0).round() as u8;
                                                     st2.with_mut(|u| u.s.led_speed = v);
                                                 });
                                             spacer().modifier(Modifier::new().width(Dp(12.0)));
@@ -117,45 +117,50 @@ pub fn page_lighting(st: State<UiState>) {
                             spacer().modifier(Modifier::new().height(Dp(12.0)));
                             section()
                                 .title("提示")
-                                .subtitle("同时作用于 LOGO、左右灯带与滚轮灯环；关闭灯效可延长无线续航")
+                                .subtitle(
+                                    "同时作用于 LOGO、左右灯带与滚轮灯环；关闭灯效可延长无线续航",
+                                )
                                 .child(|| {});
                         });
                     spacer().modifier(Modifier::new().width(Dp(16.0)));
                     column()
                         .modifier(Modifier::new().width(Dp(300.0)))
                         .children(move || {
-                    section()
-                        .title("实时预览")
-                        .subtitle("鼠标外观与当前配色")
-                        .child(move || {
-                            column()
-                                .modifier(Modifier::new().fill_max_width())
-                                .main_axis_alignment(MainAxisAlignment::Center)
-                                .cross_axis_alignment(CrossAxisAlignment::Center)
-                                .children(move || {
-                                    let img = st.with(|v| v.mouse_img.clone());
-                                    if let Some(im) = img {
-                                        image()
-                                            .painter(im)
-                                            .modifier(Modifier::new().width(Dp(150.0)).height(Dp(278.0)));
-                                    }
-                                    row()
-                                        .modifier(Modifier::new())
+                            section()
+                                .title("实时预览")
+                                .subtitle("鼠标外观与当前配色")
+                                .child(move || {
+                                    column()
+                                        .modifier(Modifier::new().fill_max_width())
+                                        .main_axis_alignment(MainAxisAlignment::Center)
                                         .cross_axis_alignment(CrossAxisAlignment::Center)
                                         .children(move || {
-                                            let s = st.with(|v| v.s.clone());
-                                            text("主色".to_string()).size(Dp(13.0));
-                                            text(" ●".to_string())
-                                                .size(Dp(20.0))
-                                                .color(rgb(s.led_color));
-                                            spacer().modifier(Modifier::new().width(Dp(14.0)));
-                                            text("副色".to_string()).size(Dp(13.0));
-                                            text(" ●".to_string())
-                                                .size(Dp(20.0))
-                                                .color(rgb(s.led_secondary));
+                                            let img = st.with(|v| v.mouse_img.clone());
+                                            if let Some(im) = img {
+                                                image().painter(im).modifier(
+                                                    Modifier::new()
+                                                        .width(Dp(150.0))
+                                                        .height(Dp(278.0)),
+                                                );
+                                            }
+                                            row()
+                                                .modifier(Modifier::new())
+                                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                                .children(move || {
+                                                    let s = st.with(|v| v.s.clone());
+                                                    text("主色".to_string()).size(Dp(13.0));
+                                                    text(" ●".to_string())
+                                                        .size(Dp(20.0))
+                                                        .color(rgb(s.led_color));
+                                                    spacer()
+                                                        .modifier(Modifier::new().width(Dp(14.0)));
+                                                    text("副色".to_string()).size(Dp(13.0));
+                                                    text(" ●".to_string())
+                                                        .size(Dp(20.0))
+                                                        .color(rgb(s.led_secondary));
+                                                });
                                         });
                                 });
-                        });
                         });
                 });
         });

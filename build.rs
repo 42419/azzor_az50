@@ -72,7 +72,13 @@ fn build_gnu(out: &Path) -> Option<PathBuf> {
     let obj = out.join("app.res.o");
     let tool = ["x86_64-w64-mingw32-windres", "windres"]
         .into_iter()
-        .find(|name| Command::new(name).arg("--version").stdout(Stdio::null()).status().is_ok())?;
+        .find(|name| {
+            Command::new(name)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .status()
+                .is_ok()
+        })?;
     Command::new(tool)
         .args(["app.rc", "-O", "coff", "-o"])
         .arg(&obj)

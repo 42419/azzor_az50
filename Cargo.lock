@@ -402,6 +402,7 @@ dependencies = [
  "tessera-components",
  "tessera-foundation",
  "tessera-ui",
+ "tokio",
 ]
 
 [[package]]

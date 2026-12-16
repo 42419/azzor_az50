@@ -51,46 +51,246 @@ pub const G_MACRO: u8 = 4;
 pub const G_DISABLE: u8 = 5;
 
 pub static FN_TABLE: &[KeyFn] = &[
-    KeyFn { id: FN_LEFT, group: G_MOUSE, name: "左键", en: "Left click" },
-    KeyFn { id: FN_RIGHT, group: G_MOUSE, name: "右键", en: "Right click" },
-    KeyFn { id: FN_MIDDLE, group: G_MOUSE, name: "中键", en: "Middle click" },
-    KeyFn { id: FN_BACKWARD, group: G_MOUSE, name: "后退", en: "Back" },
-    KeyFn { id: FN_FORWARD, group: G_MOUSE, name: "前进", en: "Forward" },
-    KeyFn { id: FN_SCROLL_UP, group: G_MOUSE, name: "向上滚动", en: "Scroll up" },
-    KeyFn { id: FN_SCROLL_DOWN, group: G_MOUSE, name: "向下滚动", en: "Scroll down" },
-    KeyFn { id: FN_DPI_CYCLE, group: G_DPI, name: "DPI 循环切换", en: "DPI cycle" },
-    KeyFn { id: FN_DPI_UP, group: G_DPI, name: "DPI 增加", en: "DPI up" },
-    KeyFn { id: FN_DPI_DOWN, group: G_DPI, name: "DPI 降低", en: "DPI down" },
-    KeyFn { id: 0x0400_0021, group: G_MEDIA, name: "媒体播放器", en: "Media player" },
-    KeyFn { id: 0x0400_0022, group: G_MEDIA, name: "播放 / 暂停", en: "Play / Pause" },
-    KeyFn { id: 0x0400_0023, group: G_MEDIA, name: "停止", en: "Stop" },
-    KeyFn { id: 0x0400_0024, group: G_MEDIA, name: "上一曲", en: "Previous track" },
-    KeyFn { id: 0x0400_0025, group: G_MEDIA, name: "下一曲", en: "Next track" },
-    KeyFn { id: 0x0400_0026, group: G_MEDIA, name: "音量 +", en: "Volume up" },
-    KeyFn { id: 0x0400_0027, group: G_MEDIA, name: "音量 −", en: "Volume down" },
-    KeyFn { id: 0x0400_0028, group: G_MEDIA, name: "静音", en: "Mute" },
-    KeyFn { id: 0x0400_0029, group: G_MEDIA, name: "亮度 +", en: "Brightness up" },
-    KeyFn { id: 0x0400_002A, group: G_MEDIA, name: "亮度 −", en: "Brightness down" },
-    KeyFn { id: 0x0400_0030, group: G_MEDIA, name: "邮件", en: "Mail" },
-    KeyFn { id: 0x0400_0031, group: G_MEDIA, name: "计算器", en: "Calculator" },
-    KeyFn { id: 0x0400_0032, group: G_MEDIA, name: "资源管理器", en: "Explorer" },
-    KeyFn { id: 0x0400_0033, group: G_MEDIA, name: "搜索", en: "Search" },
-    KeyFn { id: 0x0400_0034, group: G_MEDIA, name: "浏览器主页", en: "Browser home" },
-    KeyFn { id: 0x0400_0035, group: G_MEDIA, name: "浏览器后退", en: "Browser back" },
-    KeyFn { id: 0x0400_0036, group: G_MEDIA, name: "浏览器前进", en: "Browser forward" },
-    KeyFn { id: 0x0400_0037, group: G_MEDIA, name: "浏览器停止", en: "Browser stop" },
-    KeyFn { id: 0x0400_0038, group: G_MEDIA, name: "刷新", en: "Refresh" },
-    KeyFn { id: 0x0400_0039, group: G_MEDIA, name: "收藏夹", en: "Favorites" },
-    KeyFn { id: 0x0600_0043, group: G_ADV, name: "撤销", en: "Undo" },
-    KeyFn { id: 0x0600_0048, group: G_ADV, name: "保存", en: "Save" },
-    KeyFn { id: 0x0600_0051, group: G_ADV, name: "关闭窗口", en: "Close window" },
-    KeyFn { id: 0x0600_0052, group: G_ADV, name: "锁定电脑", en: "Lock PC" },
-    KeyFn { id: 0x0600_0054, group: G_ADV, name: "运行程序", en: "Run" },
-    KeyFn { id: 0x0600_0055, group: G_ADV, name: "显示桌面", en: "Show desktop" },
-    KeyFn { id: 0x0600_0056, group: G_ADV, name: "放大", en: "Zoom in" },
-    KeyFn { id: 0x0600_0057, group: G_ADV, name: "缩小", en: "Zoom out" },
-    KeyFn { id: 0x0600_005A, group: G_ADV, name: "切换窗口", en: "Alt+Tab" },
-    KeyFn { id: FN_DISABLE, group: G_DISABLE, name: "禁用", en: "Disabled" },
+    KeyFn {
+        id: FN_LEFT,
+        group: G_MOUSE,
+        name: "左键",
+        en: "Left click",
+    },
+    KeyFn {
+        id: FN_RIGHT,
+        group: G_MOUSE,
+        name: "右键",
+        en: "Right click",
+    },
+    KeyFn {
+        id: FN_MIDDLE,
+        group: G_MOUSE,
+        name: "中键",
+        en: "Middle click",
+    },
+    KeyFn {
+        id: FN_BACKWARD,
+        group: G_MOUSE,
+        name: "后退",
+        en: "Back",
+    },
+    KeyFn {
+        id: FN_FORWARD,
+        group: G_MOUSE,
+        name: "前进",
+        en: "Forward",
+    },
+    KeyFn {
+        id: FN_SCROLL_UP,
+        group: G_MOUSE,
+        name: "向上滚动",
+        en: "Scroll up",
+    },
+    KeyFn {
+        id: FN_SCROLL_DOWN,
+        group: G_MOUSE,
+        name: "向下滚动",
+        en: "Scroll down",
+    },
+    KeyFn {
+        id: FN_DPI_CYCLE,
+        group: G_DPI,
+        name: "DPI 循环切换",
+        en: "DPI cycle",
+    },
+    KeyFn {
+        id: FN_DPI_UP,
+        group: G_DPI,
+        name: "DPI 增加",
+        en: "DPI up",
+    },
+    KeyFn {
+        id: FN_DPI_DOWN,
+        group: G_DPI,
+        name: "DPI 降低",
+        en: "DPI down",
+    },
+    KeyFn {
+        id: 0x0400_0021,
+        group: G_MEDIA,
+        name: "媒体播放器",
+        en: "Media player",
+    },
+    KeyFn {
+        id: 0x0400_0022,
+        group: G_MEDIA,
+        name: "播放 / 暂停",
+        en: "Play / Pause",
+    },
+    KeyFn {
+        id: 0x0400_0023,
+        group: G_MEDIA,
+        name: "停止",
+        en: "Stop",
+    },
+    KeyFn {
+        id: 0x0400_0024,
+        group: G_MEDIA,
+        name: "上一曲",
+        en: "Previous track",
+    },
+    KeyFn {
+        id: 0x0400_0025,
+        group: G_MEDIA,
+        name: "下一曲",
+        en: "Next track",
+    },
+    KeyFn {
+        id: 0x0400_0026,
+        group: G_MEDIA,
+        name: "音量 +",
+        en: "Volume up",
+    },
+    KeyFn {
+        id: 0x0400_0027,
+        group: G_MEDIA,
+        name: "音量 −",
+        en: "Volume down",
+    },
+    KeyFn {
+        id: 0x0400_0028,
+        group: G_MEDIA,
+        name: "静音",
+        en: "Mute",
+    },
+    KeyFn {
+        id: 0x0400_0029,
+        group: G_MEDIA,
+        name: "亮度 +",
+        en: "Brightness up",
+    },
+    KeyFn {
+        id: 0x0400_002A,
+        group: G_MEDIA,
+        name: "亮度 −",
+        en: "Brightness down",
+    },
+    KeyFn {
+        id: 0x0400_0030,
+        group: G_MEDIA,
+        name: "邮件",
+        en: "Mail",
+    },
+    KeyFn {
+        id: 0x0400_0031,
+        group: G_MEDIA,
+        name: "计算器",
+        en: "Calculator",
+    },
+    KeyFn {
+        id: 0x0400_0032,
+        group: G_MEDIA,
+        name: "资源管理器",
+        en: "Explorer",
+    },
+    KeyFn {
+        id: 0x0400_0033,
+        group: G_MEDIA,
+        name: "搜索",
+        en: "Search",
+    },
+    KeyFn {
+        id: 0x0400_0034,
+        group: G_MEDIA,
+        name: "浏览器主页",
+        en: "Browser home",
+    },
+    KeyFn {
+        id: 0x0400_0035,
+        group: G_MEDIA,
+        name: "浏览器后退",
+        en: "Browser back",
+    },
+    KeyFn {
+        id: 0x0400_0036,
+        group: G_MEDIA,
+        name: "浏览器前进",
+        en: "Browser forward",
+    },
+    KeyFn {
+        id: 0x0400_0037,
+        group: G_MEDIA,
+        name: "浏览器停止",
+        en: "Browser stop",
+    },
+    KeyFn {
+        id: 0x0400_0038,
+        group: G_MEDIA,
+        name: "刷新",
+        en: "Refresh",
+    },
+    KeyFn {
+        id: 0x0400_0039,
+        group: G_MEDIA,
+        name: "收藏夹",
+        en: "Favorites",
+    },
+    KeyFn {
+        id: 0x0600_0043,
+        group: G_ADV,
+        name: "撤销",
+        en: "Undo",
+    },
+    KeyFn {
+        id: 0x0600_0048,
+        group: G_ADV,
+        name: "保存",
+        en: "Save",
+    },
+    KeyFn {
+        id: 0x0600_0051,
+        group: G_ADV,
+        name: "关闭窗口",
+        en: "Close window",
+    },
+    KeyFn {
+        id: 0x0600_0052,
+        group: G_ADV,
+        name: "锁定电脑",
+        en: "Lock PC",
+    },
+    KeyFn {
+        id: 0x0600_0054,
+        group: G_ADV,
+        name: "运行程序",
+        en: "Run",
+    },
+    KeyFn {
+        id: 0x0600_0055,
+        group: G_ADV,
+        name: "显示桌面",
+        en: "Show desktop",
+    },
+    KeyFn {
+        id: 0x0600_0056,
+        group: G_ADV,
+        name: "放大",
+        en: "Zoom in",
+    },
+    KeyFn {
+        id: 0x0600_0057,
+        group: G_ADV,
+        name: "缩小",
+        en: "Zoom out",
+    },
+    KeyFn {
+        id: 0x0600_005A,
+        group: G_ADV,
+        name: "切换窗口",
+        en: "Alt+Tab",
+    },
+    KeyFn {
+        id: FN_DISABLE,
+        group: G_DISABLE,
+        name: "禁用",
+        en: "Disabled",
+    },
 ];
 
 pub fn group_name(g: u8) -> &'static str {
@@ -349,7 +549,13 @@ impl Default for Settings {
             dpi: [800, 1600, 3200, 6400, 12000],
             dpi_count: 5,
             dpi_active: 1,
-            dpi_colors: [[0, 169, 224], [46, 204, 143], [255, 196, 61], [255, 107, 107], [167, 108, 255]],
+            dpi_colors: [
+                [0, 169, 224],
+                [46, 204, 143],
+                [255, 196, 61],
+                [255, 107, 107],
+                [167, 108, 255],
+            ],
             dpi_color_on: true,
             led_effect: 1,
             led_bright: 8,
@@ -358,7 +564,14 @@ impl Default for Settings {
             led_secondary: [140, 60, 255],
             zone_logo: true,
             zone_side: true,
-            keys: [FN_LEFT, FN_RIGHT, FN_MIDDLE, FN_BACKWARD, FN_FORWARD, FN_DPI_CYCLE],
+            keys: [
+                FN_LEFT,
+                FN_RIGHT,
+                FN_MIDDLE,
+                FN_BACKWARD,
+                FN_FORWARD,
+                FN_DPI_CYCLE,
+            ],
             rate: 1000,
             debounce: 4,
             lod: 1,
@@ -370,7 +583,12 @@ impl Default for Settings {
             light_off_move: false,
             wakeup: true,
             macros: (1..=10)
-                .map(|i| Macro { id: i, name: format!("宏 {}", i), slot: i as u8 - 1, actions: Vec::new() })
+                .map(|i| Macro {
+                    id: i,
+                    name: format!("宏 {}", i),
+                    slot: i as u8 - 1,
+                    actions: Vec::new(),
+                })
                 .collect(),
         }
     }
@@ -389,7 +607,11 @@ pub fn save(s: &Settings) {
     ini.set("dpi", "active", s.dpi_active.to_string());
     for i in 0..5 {
         let c = s.dpi_colors[i];
-        ini.set("dpi", &format!("stage{}", i), format!("{},{},{},{}", s.dpi[i], c[0], c[1], c[2]));
+        ini.set(
+            "dpi",
+            &format!("stage{}", i),
+            format!("{},{},{},{}", s.dpi[i], c[0], c[1], c[2]),
+        );
     }
     ini.set("dpi", "coloron", (s.dpi_color_on as u8).to_string());
     ini.set("led", "effect", s.led_effect.to_string());
@@ -410,7 +632,11 @@ pub fn save(s: &Settings) {
     ini.set("device", "sync", (s.motion_sync as u8).to_string());
     ini.set("device", "efficiency", (s.efficiency as u8).to_string());
     ini.set("device", "sleep", s.sleep_min.to_string());
-    ini.set("device", "lightoffmove", (s.light_off_move as u8).to_string());
+    ini.set(
+        "device",
+        "lightoffmove",
+        (s.light_off_move as u8).to_string(),
+    );
     ini.set("device", "wakeup", (s.wakeup as u8).to_string());
     ini.set("macros", "count", s.macros.len().to_string());
     for (i, m) in s.macros.iter().enumerate() {
@@ -420,7 +646,15 @@ pub fn save(s: &Settings) {
         let acts: Vec<String> = m
             .actions
             .iter()
-            .map(|a| format!("{}:{}:{}:{}", a.kind as u8, a.code, a.delay, a.vk_name.replace(':', " ")))
+            .map(|a| {
+                format!(
+                    "{}:{}:{}:{}",
+                    a.kind as u8,
+                    a.code,
+                    a.delay,
+                    a.vk_name.replace(':', " ")
+                )
+            })
             .collect();
         ini.set("macros", &format!("m{}acts", i), acts.join("|"));
     }
@@ -476,7 +710,10 @@ pub fn load() -> Settings {
     s.zone_logo = ini.num("led", "logo", 1) != 0;
     s.zone_side = ini.num("led", "side", 1) != 0;
     for (i, slot) in s.keys.iter_mut().enumerate() {
-        if let Some(x) = ini.get("keys", &format!("k{}", i)).and_then(|v| v.parse::<u32>().ok()) {
+        if let Some(x) = ini
+            .get("keys", &format!("k{}", i))
+            .and_then(|v| v.parse::<u32>().ok())
+        {
             *slot = migrate_old_fn(x);
         }
     }
@@ -495,13 +732,21 @@ pub fn load() -> Settings {
         let mut ms: Vec<Macro> = Vec::new();
         for i in 0..mc.min(10) {
             let id = ini.num("macros", &format!("m{}id", i), i as i64 + 1) as u16;
-            let name = ini.get("macros", &format!("m{}name", i)).unwrap_or("宏").to_string();
+            let name = ini
+                .get("macros", &format!("m{}name", i))
+                .unwrap_or("宏")
+                .to_string();
             let slot = ini.num("macros", &format!("m{}slot", i), i as i64) as u8;
             let actions = ini
                 .get("macros", &format!("m{}acts", i))
                 .map(parse_actions)
                 .unwrap_or_default();
-            ms.push(Macro { id, name, slot, actions });
+            ms.push(Macro {
+                id,
+                name,
+                slot,
+                actions,
+            });
         }
         s.macros = ms;
     }

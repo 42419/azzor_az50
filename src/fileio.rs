@@ -13,7 +13,11 @@ const MAX_PATH_CHARS: usize = 512;
 pub fn app_data_dir(app: &str) -> String {
     unsafe {
         let mut buf = [0u16; MAX_PATH_CHARS];
-        let n = GetEnvironmentVariableW(wide("APPDATA").as_ptr(), buf.as_mut_ptr(), MAX_PATH_CHARS as u32);
+        let n = GetEnvironmentVariableW(
+            wide("APPDATA").as_ptr(),
+            buf.as_mut_ptr(),
+            MAX_PATH_CHARS as u32,
+        );
         let base = if n == 0 || n as usize >= MAX_PATH_CHARS {
             ".".to_string()
         } else {
@@ -83,7 +87,14 @@ pub fn read_text(path: &str) -> Option<String> {
         let mut buf = [0u8; 4096];
         loop {
             let mut got = 0u32;
-            if ReadFile(h, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut got, core::ptr::null_mut()) == 0 {
+            if ReadFile(
+                h,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len() as u32,
+                &mut got,
+                core::ptr::null_mut(),
+            ) == 0
+            {
                 break;
             }
             if got == 0 {

@@ -5,7 +5,10 @@
 //! as a regression test for the wire protocol. Exit code 0 means success.
 
 use crate::device::Link;
+use crate::hid::{DeviceRef, DETAIL_CBSIZE};
 use crate::model::*;
+use crate::sys::HIDP_CAPS;
+use crate::ui::theme::{load_prefs, save_prefs, ThemeMode, UiPrefs, PALETTES};
 
 struct Report {
     pass: u32,
@@ -15,7 +18,11 @@ struct Report {
 
 impl Report {
     fn new() -> Report {
-        Report { pass: 0, fail: 0, log: String::new() }
+        Report {
+            pass: 0,
+            fail: 0,
+            log: String::new(),
+        }
     }
 
     fn check(&mut self, name: &str, ok: bool, detail: &str) {
@@ -24,7 +31,8 @@ impl Report {
             self.log.push_str(&format!("PASS  {}\n", name));
         } else {
             self.fail += 1;
-            self.log.push_str(&format!("FAIL  {}  ({})\n", name, detail));
+            self.log
+                .push_str(&format!("FAIL  {}  ({})\n", name, detail));
         }
     }
 
@@ -38,7 +46,8 @@ impl Report {
 pub fn run() -> i32 {
     let original = load();
     let mut r = Report::new();
-    r.log.push_str("AZZOR AZ50 self-test\n====================\n");
+    r.log
+        .push_str("AZZOR AZ50 self-test\n====================\n");
 
     // ---- polling rate (0x07) ---------------------------------------------
     r.eq("rate 125", Link::rate_byte(125), Some(8u8));
@@ -56,8 +65,16 @@ pub fn run() -> i32 {
     r.eq("debounce clamps high", Link::debounce_byte(99), 20u8);
     r.eq("lod byte (1mm)", Link::lod_payload(1), [2u8, 0u8]);
     r.eq("lod byte (2mm)", Link::lod_payload(2), [3u8, 0u8]);
-    r.eq("sleep payload flag off", Link::sleep_payload(10, false), [10u8, 0u8]);
-    r.eq("sleep payload flag on", Link::sleep_payload(5, true), [5u8, 1u8]);
+    r.eq(
+        "sleep payload flag off",
+        Link::sleep_payload(10, false),
+        [10u8, 0u8],
+    );
+    r.eq(
+        "sleep payload flag on",
+        Link::sleep_payload(5, true),
+        [5u8, 1u8],
+    );
 
     // ---- key function -> 24-bit hardware matrix code ---------------------
     let s = Settings::default();
@@ -83,28 +100,69 @@ pub fn run() -> i32 {
     r.eq("hw double click unsupported", hw(0x0100_0016), None);
     r.eq("hw adv lock window unsupported", hw(0x0600_0061), None);
     r.eq("hw media unused code unsupported", hw(0x0400_002B), None);
-    r.check("hw every catalogue entry maps", FN_TABLE.iter().all(|f| hw(f.id).is_some()), "catalogue id without hardware code");
+    r.check(
+        "hw every catalogue entry maps",
+        FN_TABLE.iter().all(|f| hw(f.id).is_some()),
+        "catalogue id without hardware code",
+    );
 
     // ---- key record (0x04): index + 24-bit hardware value LE -------------
-    r.eq("key payload left", Link::key_payload(0, 0x00120), vec![0u8, 0x20, 0x01, 0x00]);
-    r.eq("key payload side", Link::key_payload(3, 0x00820), vec![3u8, 0x20, 0x08, 0x00]);
-    r.eq("key payload dpi", Link::key_payload(5, 0x00150), vec![5u8, 0x50, 0x01, 0x00]);
-    r.eq("default key order", s.keys, [
-        FN_LEFT, FN_RIGHT, FN_MIDDLE, FN_BACKWARD, FN_FORWARD, FN_DPI_CYCLE,
-    ]);
-    r.eq("old key id migration", migrate_old_fn(0x01140005), FN_BACKWARD);
-    r.eq("old macro key migration", migrate_old_fn(0x05030000), macro_fn(3));
+    r.eq(
+        "key payload left",
+        Link::key_payload(0, 0x00120),
+        vec![0u8, 0x20, 0x01, 0x00],
+    );
+    r.eq(
+        "key payload side",
+        Link::key_payload(3, 0x00820),
+        vec![3u8, 0x20, 0x08, 0x00],
+    );
+    r.eq(
+        "key payload dpi",
+        Link::key_payload(5, 0x00150),
+        vec![5u8, 0x50, 0x01, 0x00],
+    );
+    r.eq(
+        "default key order",
+        s.keys,
+        [
+            FN_LEFT,
+            FN_RIGHT,
+            FN_MIDDLE,
+            FN_BACKWARD,
+            FN_FORWARD,
+            FN_DPI_CYCLE,
+        ],
+    );
+    r.eq(
+        "old key id migration",
+        migrate_old_fn(0x01140005),
+        FN_BACKWARD,
+    );
+    r.eq(
+        "old macro key migration",
+        migrate_old_fn(0x05030000),
+        macro_fn(3),
+    );
 
     // ---- DPI (0x05) and stage colours (0x06) -----------------------------
     let d = Link::dpi_payload(&s);
-    r.check("dpi payload length", d.len() == 18, &format!("len {}", d.len()));
+    r.check(
+        "dpi payload length",
+        d.len() == 18,
+        &format!("len {}", d.len()),
+    );
     r.eq("dpi header (5 stages, active 2)", d[0], 0x25u8);
     r.eq("dpi stage mask", d[1], 0x1Fu8);
     r.eq("dpi stage1 lo", d[2], 0x20u8); // 800 = 0x0320
     r.eq("dpi stage1 hi", d[3], 0x03u8);
     r.eq("dpi stage5 lo", d[10], 0xE0u8); // 12000 = 0x2EE0
     r.eq("dpi stage5 hi", d[11], 0x2Eu8);
-    let s2 = Settings { dpi_count: 3, dpi_active: 4, ..Default::default() };
+    let s2 = Settings {
+        dpi_count: 3,
+        dpi_active: 4,
+        ..Default::default()
+    };
     let d2 = Link::dpi_payload(&s2);
     r.eq("dpi header clamped", d2[0], 0x33u8);
     r.eq("dpi mask for 3 stages", d2[1], 0x07u8);
@@ -112,12 +170,20 @@ pub fn run() -> i32 {
     let mut colors = [[0u8; 3]; 5];
     colors[0] = [1, 2, 3];
     colors[1] = [4, 5, 6];
-    let sc = Settings { dpi_count: 2, dpi_colors: colors, ..Default::default() };
+    let sc = Settings {
+        dpi_count: 2,
+        dpi_colors: colors,
+        ..Default::default()
+    };
     let cp = Link::dpi_color_payload(&sc);
     r.eq("dpi colour payload length", cp.len(), 24usize);
     r.eq("dpi colour stage1", &cp[0..3], &[1u8, 2, 3][..]);
     r.eq("dpi colour stage2", &cp[3..6], &[4u8, 5, 6][..]);
-    r.check("dpi colour tail zeroed", cp[6..].iter().all(|b| *b == 0), "tail not zero");
+    r.check(
+        "dpi colour tail zeroed",
+        cp[6..].iter().all(|b| *b == 0),
+        "tail not zero",
+    );
 
     // ---- LED (0x08) per-mode layouts -------------------------------------
     let mut sl = Settings {
@@ -142,9 +208,17 @@ pub fn run() -> i32 {
         vec![3u8, 0x21, 0, 169, 224],
     );
     sl.led_effect = 4;
-    r.eq("led reactive layout", Link::led_payload(&sl), vec![4u8, 0x21]);
+    r.eq(
+        "led reactive layout",
+        Link::led_payload(&sl),
+        vec![4u8, 0x21],
+    );
     sl.led_effect = 5;
-    r.eq("led streaming layout", Link::led_payload(&sl), vec![5u8, 0x21]);
+    r.eq(
+        "led streaming layout",
+        Link::led_payload(&sl),
+        vec![5u8, 0x21],
+    );
     sl.led_effect = 6;
     let l6 = Link::led_payload(&sl);
     r.eq("led colourful length (no count byte)", l6.len(), 23usize);
@@ -163,9 +237,24 @@ pub fn run() -> i32 {
     let m = &s.macros[0];
     let mut mm = m.clone();
     mm.actions = vec![
-        Action { kind: ActKind::KeyDown, code: 0x41, delay: 0, vk_name: "A".into() },
-        Action { kind: ActKind::Delay, code: 0, delay: 250, vk_name: "延时".into() },
-        Action { kind: ActKind::KeyUp, code: 0x41, delay: 20, vk_name: "A".into() },
+        Action {
+            kind: ActKind::KeyDown,
+            code: 0x41,
+            delay: 0,
+            vk_name: "A".into(),
+        },
+        Action {
+            kind: ActKind::Delay,
+            code: 0,
+            delay: 250,
+            vk_name: "延时".into(),
+        },
+        Action {
+            kind: ActKind::KeyUp,
+            code: 0x41,
+            delay: 20,
+            vk_name: "A".into(),
+        },
     ];
     let buf = Link::macro_buffer(&mm);
     r.eq("macro buffer size", buf.len(), 680usize);
@@ -178,14 +267,22 @@ pub fn run() -> i32 {
     // macro key: count=3, mode 0x20 | buffer id (slot 0 -> 1), low byte 0xA0
     let mut sm = Settings::default();
     sm.macros[0].actions = mm.actions.clone();
-    r.eq("hw macro key", key_hw_value(macro_fn(1), &sm.macros), Some(0x0321A0));
+    r.eq(
+        "hw macro key",
+        key_hw_value(macro_fn(1), &sm.macros),
+        Some(0x0321A0),
+    );
     r.eq("macro_fn encoding", macro_fn(1), 0x0500_0001u32);
     r.eq("macro id decode", macro_id_of(macro_fn(4)), Some(4u16));
     let pkts = Link::macro_packets(&sm.macros[0]);
     r.eq("macro packet count (681B / 26B)", pkts.len(), 27usize);
     r.eq("macro packet0 buffer id", pkts[0][0], 1u8);
     r.eq("macro packet0 payload start", &pkts[0][1..3], &[1u8, 0][..]);
-    r.check("macro packet0 full 26 bytes", pkts[0].len() == 26, "bad len");
+    r.check(
+        "macro packet0 full 26 bytes",
+        pkts[0].len() == 26,
+        "bad len",
+    );
     r.eq("macro last packet remainder", pkts[26].len(), 5usize);
 
     // ---- settings round-trip --------------------------------------------
@@ -209,13 +306,136 @@ pub fn run() -> i32 {
     r.eq("ini wakeup round-trip", back.wakeup, false);
     r.eq("ini macro round-trip", back.macros[0].actions.len(), 3usize);
     r.eq("ini macro count round-trip", back.macros.len(), 10usize);
+    // ---- appearance preferences -----------------------------------------
+    r.eq(
+        "theme mode system follows dark",
+        ThemeMode::System.resolve(true),
+        true,
+    );
+    r.eq(
+        "theme mode system follows light",
+        ThemeMode::System.resolve(false),
+        false,
+    );
+    r.eq(
+        "theme mode manual light override",
+        ThemeMode::Light.resolve(true),
+        false,
+    );
+    r.eq(
+        "theme mode manual dark override",
+        ThemeMode::Dark.resolve(false),
+        true,
+    );
+    r.eq(
+        "theme mode key parse",
+        ThemeMode::from_key(" Dark "),
+        ThemeMode::Dark,
+    );
+    r.eq(
+        "theme mode unknown key falls back",
+        ThemeMode::from_key("auto"),
+        ThemeMode::System,
+    );
+    r.eq(
+        "palette index clamps high",
+        UiPrefs {
+            mode: ThemeMode::System,
+            palette: 250,
+        }
+        .palette_index(),
+        PALETTES.len() - 1,
+    );
+    let original_prefs = load_prefs();
+    let prefs = UiPrefs {
+        mode: ThemeMode::Light,
+        palette: 3,
+    };
+    save_prefs(&prefs);
+    let back_prefs = load_prefs();
+    r.eq(
+        "appearance mode round-trip",
+        back_prefs.mode,
+        ThemeMode::Light,
+    );
+    r.eq("appearance palette round-trip", back_prefs.palette, 3u8);
+    save_prefs(&original_prefs);
+
+    // ---- HID FFI layout and interface selection -------------------------
+    r.eq(
+        "HIDP_CAPS size matches Win32",
+        core::mem::size_of::<HIDP_CAPS>(),
+        64usize,
+    );
+    r.eq(
+        "HIDP_CAPS NumberInputButtonCaps offset",
+        core::mem::offset_of!(HIDP_CAPS, NumberInputButtonCaps),
+        0x2Eusize,
+    );
+    r.eq(
+        "HIDP_CAPS NumberFeatureButtonCaps offset",
+        core::mem::offset_of!(HIDP_CAPS, NumberFeatureButtonCaps),
+        0x3Ausize,
+    );
+    r.eq(
+        "SP_DEVICE_INTERFACE_DETAIL_DATA cbSize",
+        DETAIL_CBSIZE,
+        if cfg!(target_pointer_width = "64") {
+            8u32
+        } else {
+            6u32
+        },
+    );
+    let mut d_vendor = DeviceRef {
+        path: String::from("vendor"),
+        vid: VID,
+        pid: PID_WIRED,
+        usage_page: 0xFF00,
+        usage: 0x01,
+        input_len: 33,
+        output_len: 33,
+        feature_len: 33,
+    };
+    let d_mouse = DeviceRef {
+        path: String::from("mouse"),
+        usage_page: 0x01,
+        usage: 0x02,
+        input_len: 8,
+        output_len: 0,
+        feature_len: 0,
+        ..d_vendor.clone()
+    };
+    r.eq(
+        "vendor HID collection ranks first",
+        d_vendor.interface_rank(),
+        (0u8, 0u8),
+    );
+    r.eq(
+        "standard mouse collection ranks below vendor",
+        d_mouse.interface_rank(),
+        (1u8, 2u8),
+    );
+    d_vendor.usage_page = 0x01;
+    d_vendor.feature_len = 0;
+    d_vendor.input_len = 33;
+    r.eq(
+        "long input report ranks above short",
+        d_vendor.interface_rank(),
+        (1u8, 1u8),
+    );
+
     // Never leave test values in the user's real settings file.
     save(&original);
 
-    r.log.push_str(&format!("\n{} passed, {} failed\n", r.pass, r.fail));
+    r.log
+        .push_str(&format!("\n{} passed, {} failed\n", r.pass, r.fail));
     let ok = r.fail == 0;
     let path = std::env::var("AZZOR_SELFTEST_LOG").unwrap_or_else(|_| String::from("selftest.log"));
     let _ = std::fs::write(&path, &r.log);
     let _ = std::fs::write(format!("{}.txt", path.trim_end_matches(".log")), &r.log);
-    if ok { 0 } else { 1 }
+    if ok {
+        0
+    } else {
+        1
+    }
 }

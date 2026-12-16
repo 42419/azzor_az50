@@ -17,11 +17,20 @@ struct Bits<'a> {
 
 impl<'a> Bits<'a> {
     fn new(d: &'a [u8]) -> Self {
-        Bits { d, p: 0, buf: 0, cnt: 0 }
+        Bits {
+            d,
+            p: 0,
+            buf: 0,
+            cnt: 0,
+        }
     }
     fn bit(&mut self) -> u32 {
         if self.cnt == 0 {
-            self.buf = if self.p < self.d.len() { self.d[self.p] as u32 } else { 0 };
+            self.buf = if self.p < self.d.len() {
+                self.d[self.p] as u32
+            } else {
+                0
+            };
             self.p += 1;
             self.cnt = 8;
         }
@@ -317,9 +326,17 @@ pub fn decode(png: &[u8]) -> Option<Image> {
         let line = &raw[y * (stride + 1) + 1..y * (stride + 1) + 1 + stride];
         let start = img.len() - if y > 0 { stride } else { 0 };
         for x in 0..stride {
-            let a = if x >= bpp { img[img.len() - bpp] as i32 } else { 0 };
+            let a = if x >= bpp {
+                img[img.len() - bpp] as i32
+            } else {
+                0
+            };
             let b = if y > 0 { img[start + x] as i32 } else { 0 };
-            let c = if y > 0 && x >= bpp { img[start + x - bpp] as i32 } else { 0 };
+            let c = if y > 0 && x >= bpp {
+                img[start + x - bpp] as i32
+            } else {
+                0
+            };
             let v = line[x] as i32;
             let val = match ft {
                 0 => v,
