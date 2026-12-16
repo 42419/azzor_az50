@@ -92,6 +92,10 @@ impl DeviceClient {
         DeviceClient { tx, shared }
     }
 
+    pub fn revision(&self) -> u64 {
+        lock(&self.shared).revision
+    }
+
     pub fn snapshot(&self) -> DeviceSnapshot {
         lock(&self.shared).clone()
     }

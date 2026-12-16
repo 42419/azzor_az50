@@ -478,15 +478,16 @@ pub fn start_status_loop(st: State<UiState>, rt: State<Runtime>) -> tessera_ui::
         let mut last_rev = 0u64;
         let mut last_event = 0u64;
         loop {
-            let snap = rt.with(|r| r.client.snapshot());
-            if snap.revision != last_rev {
+            let revision = rt.with(|r| r.client.revision());
+            if revision != last_rev {
+                let snap = rt.with(|r| r.client.snapshot());
                 last_rev = snap.revision;
                 apply_snapshot(st, rt, &snap);
-            }
-            for ev in &snap.events {
-                if ev.id > last_event {
-                    last_event = ev.id;
-                    handle_event(st, ev);
+                for ev in &snap.events {
+                    if ev.id > last_event {
+                        last_event = ev.id;
+                        handle_event(st, ev);
+                    }
                 }
             }
             let due: Vec<SettingItem> = st.with(|u| {
