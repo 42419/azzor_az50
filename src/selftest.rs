@@ -265,7 +265,7 @@ pub fn run() -> i32 {
     sl.led_effect = 0;
     r.eq("led off layout", Link::led_payload(&sl), vec![0u8, 0x20]);
 
-    // ---- macro buffer ----------------------------------------------------
+    // ---- macro buffer (stock StMacro_To_HdMacro: 3 bytes per action) -----
     let m = &s.macros[0];
     let mut mm = m.clone();
     mm.actions = vec![
@@ -289,33 +289,96 @@ pub fn run() -> i32 {
         },
     ];
     let buf = Link::macro_buffer(&mm);
-    r.eq("macro buffer size", buf.len(), 680usize);
-    r.eq("macro header magic", buf[0], 1u8);
-    r.eq("macro action count lo", buf[4], 3u8);
-    r.eq("macro record0 type", buf[48], ActKind::KeyDown as u8 + 1);
-    r.eq("macro record0 code", buf[49], 0x41u8);
-    r.eq("macro record1 delay lo", buf[52 + 2], 250u8);
-    r.eq("macro record2 type", buf[56], ActKind::KeyUp as u8 + 1);
-    // macro key: count=3, mode 0x20 | buffer id (slot 0 -> 1), low byte 0xA0
+    // Delay row folds into the preceding KeyDown: A down 250 ms, A up 20 ms.
+    r.eq("macro encoded size", buf.len(), 6usize);
+    r.eq(
+        "macro keydown triple",
+        &buf[0..3],
+        &[0x30u8, 0xFA, 0x04][..],
+    );
+    r.eq("macro keyup triple", &buf[3..6], &[0xB0u8, 0x14, 0x04][..]);
+    r.eq(
+        "macro special mouse left",
+        crate::macro_codec::encode_action(0x11, true, 10),
+        Some([0x20u8, 0x0A, 0x01]),
+    );
+    r.eq(
+        "macro special mouse right release",
+        crate::macro_codec::encode_action(0x10, false, 0),
+        Some([0xA0u8, 0x00, 0x02]),
+    );
+    r.eq(
+        "macro special media mute",
+        crate::macro_codec::encode_action(0xF4, true, 0),
+        Some([0x10u8, 0x00, 0x10]),
+    );
+    r.eq(
+        "macro keyboard F12",
+        crate::macro_codec::encode_action(0x7B, true, 0x123),
+        Some([0x31u8, 0x23, 0x45]),
+    );
+    r.eq(
+        "macro unknown key dropped",
+        crate::macro_codec::encode_action(0x99, true, 0),
+        None,
+    );
+    r.eq(
+        "macro delay clamp 12-bit",
+        crate::macro_codec::encode_action(0x41, true, 5000),
+        Some([0x3F, 0xFF, 0x04]),
+    );
+    let mut empty_delay = mm.clone();
+    empty_delay.actions = vec![Action {
+        kind: ActKind::Delay,
+        code: 0,
+        delay: 50,
+        vk_name: "延时".into(),
+    }];
+    r.check(
+        "macro delay-only encodes nothing",
+        Link::macro_buffer(&empty_delay).is_empty(),
+        "expected empty buffer",
+    );
+    r.check(
+        "macro delay-only has no packets",
+        Link::macro_packets(&empty_delay).is_empty(),
+        "expected no packets",
+    );
+    // macro key: repeat=3, mode 0x20 | buffer id (slot 0 -> 1), low byte 0xA0
     let mut sm = Settings::default();
     sm.macros[0].actions = mm.actions.clone();
+    sm.macros[0].repeat = 3;
     r.eq(
         "hw macro key",
         key_hw_value(macro_fn(1), &sm.macros),
         Some(0x0321A0),
     );
+    sm.macros[0].trigger = 1;
+    r.eq(
+        "hw macro key hold mode",
+        key_hw_value(macro_fn(1), &sm.macros),
+        Some(0x0041A0),
+    );
+    sm.macros[0].trigger = 2;
+    r.eq(
+        "hw macro key until-press mode",
+        key_hw_value(macro_fn(1), &sm.macros),
+        Some(0x0011A0),
+    );
     r.eq("macro_fn encoding", macro_fn(1), 0x0500_0001u32);
     r.eq("macro id decode", macro_id_of(macro_fn(4)), Some(4u16));
-    let pkts = Link::macro_packets(&sm.macros[0]);
-    r.eq("macro packet count (681B / 26B)", pkts.len(), 27usize);
+    let mut pm = sm.macros[0].clone();
+    pm.trigger = 0;
+    pm.repeat = 3;
+    let pkts = Link::macro_packets(&pm);
+    r.eq("macro packet count (7B / 26B)", pkts.len(), 1usize);
     r.eq("macro packet0 buffer id", pkts[0][0], 1u8);
-    r.eq("macro packet0 payload start", &pkts[0][1..3], &[1u8, 0][..]);
-    r.check(
-        "macro packet0 full 26 bytes",
-        pkts[0].len() == 26,
-        "bad len",
+    r.eq(
+        "macro packet0 payload",
+        &pkts[0][1..7],
+        &[0x30u8, 0xFA, 0x04, 0xB0, 0x14, 0x04][..],
     );
-    r.eq("macro last packet remainder", pkts[26].len(), 5usize);
+    r.eq("macro packet0 len", pkts[0].len(), 7usize);
 
     // ---- settings round-trip --------------------------------------------
     let mut saved = Settings {
@@ -357,8 +420,8 @@ stage4=12000,167,108,255\n";
     pkt[0..4].copy_from_slice(&IDENTIFY);
     pkt[4] = 0x2A;
     pkt[5] = 0x01;
-    pkt[8] = 0x25;
-    pkt[9] = 0x30;
+    pkt[8] = 0x11;
+    pkt[9] = 0x32;
     pkt[11] = 87;
     pkt[12] = 1;
     pkt[14] = 1;
@@ -366,16 +429,18 @@ stage4=12000,167,108,255\n";
         Some(info) => {
             r.eq("status identify", info.identify, IDENTIFY);
             r.eq("status firmware", info.fw, 0x012Au16);
-            r.eq("status sensor code", info.sensor_code, 0x25u8);
+            r.eq("status sensor code", info.sensor_code, 0x11u8);
             r.eq("status sensor model", info.sensor, 0x3311u16);
             r.eq("status active stage", info.active_stage, Some(2u8));
+            r.eq("status stage count", info.stage_count, Some(2u8));
             r.eq("status battery", info.power, 87u8);
             r.eq("status charging", info.charging, 1u8);
             r.eq("status online", info.online, true);
         }
         None => r.check("status report parses", false, "parse_info returned None"),
     }
-    r.eq("sensor code 0x11 -> 0x3325", sensor_model(0x11), 0x3325u16);
+    r.eq("sensor code 0x11 -> 0x3311", sensor_model(0x11), 0x3311u16);
+    r.eq("sensor code 0x25 -> 0x3325", sensor_model(0x25), 0x3325u16);
     r.eq("sensor code unknown -> 0", sensor_model(0x7F), 0u16);
     let labels: std::collections::BTreeSet<String> = [
         SettingItem::Dpi,

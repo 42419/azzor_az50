@@ -389,48 +389,48 @@ impl Link {
         self.cmd("恢复出厂", 0x0F, 1, 0, &[0xFF])
     }
 
-    /// Best-effort macro push: 48-byte header + 4-byte records (type, code, delay16).
+    /// Encodes macro actions into the stock 3-byte-per-action wire form.
+    /// Returns an empty vector when no action can be encoded; callers must
+    /// skip the upload in that case (the stock driver never sends an empty
+    /// macro payload).
     pub fn macro_buffer(m: &Macro) -> Vec<u8> {
-        let mut buf = vec![0u8; 680];
-        let n = m.actions.len().min(158);
-        buf[0] = 1;
-        buf[4] = (n & 0xFF) as u8;
-        buf[5] = (n >> 8) as u8;
-        let name: Vec<u8> = m.name.bytes().take(30).collect();
-        buf[8..8 + name.len()].copy_from_slice(&name);
-        for (i, a) in m.actions.iter().take(n).enumerate() {
-            let o = 48 + i * 4;
-            buf[o] = a.kind as u8 + 1;
-            buf[o + 1] = a.code as u8;
-            buf[o + 2] = a.delay as u8;
-            buf[o + 3] = (a.delay >> 8) as u8;
-        }
-        buf
+        crate::macro_codec::encode_macro(m)
     }
 
-    /// `CDevSprime::AccessData`: the payload is `[buffer_id] + macro bytes`
-    /// split into 26-byte packets, sent as command 0x0E with `sub` = packet
-    /// count and `param` = packet index.
+    /// `CDevSprime::WriteMacroData` → `AccessData`: the payload is
+    /// `[buffer_id] + encoded actions` split into 26-byte packets, sent as
+    /// command 0x0E with `sub` = packet count (low nibble) and `param` =
+    /// packet index (high nibble).
     pub fn macro_packets(m: &Macro) -> Vec<Vec<u8>> {
-        let mut data = vec![m.slot + 1];
-        data.extend_from_slice(&Self::macro_buffer(m));
+        let body = Self::macro_buffer(m);
+        if body.is_empty() {
+            return Vec::new();
+        }
+        let mut data = vec![(m.slot + 1) & 0x0F];
+        data.extend_from_slice(&body);
         data.chunks(26).map(|c| c.to_vec()).collect()
     }
 
     pub fn write_macro(&mut self, m: &Macro) -> bool {
         let pkts = Self::macro_packets(m);
-        let total = pkts.len() as u8;
-        let mut ok = true;
+        if pkts.is_empty() {
+            self.push_log(format!("宏 {}: 没有可编码的动作，已跳过写入", m.slot + 1));
+            self.last_error = "宏内容为空或包含不支持的按键".into();
+            return false;
+        }
+        let total = (pkts.len() & 0x0F) as u8;
         for (i, pkt) in pkts.iter().enumerate() {
-            ok &= self.cmd(
+            if !self.cmd(
                 &format!("宏数据[{}]", m.slot + 1),
                 0x0E,
                 total,
-                i as u8,
+                (i & 0x0F) as u8,
                 pkt,
-            );
+            ) {
+                return false;
+            }
         }
-        ok
+        true
     }
 }
 

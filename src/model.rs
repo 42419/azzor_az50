@@ -481,11 +481,19 @@ pub fn key_hw_value(func: u32, macros: &[Macro]) -> Option<u32> {
             _ => None,
         },
         5 => {
-            // Macro key: [0xA0 | trigger mode<=2, 0x20 | buffer id, action count].
+            // Exact layout from `keyinfo_to_hardware_code` (RVA 0x5ACF2):
+            //   bits 0..7   = 0xA0 (macro key)
+            //   bits 8..11  = buffer id (slot + 1)
+            //   bits 12..15 = trigger flag (0x2 / 0x4 / 0x1)
+            //   bits 16..23 = repeat count (only for trigger mode 0)
             let m = macros.iter().find(|m| m.id as u32 == code)?;
-            let count = m.actions.len().clamp(1, 0xFF) as u32;
+            let (flag, repeat) = match m.trigger {
+                1 => (0x40u32, 0u32),
+                2 => (0x10u32, 0u32),
+                _ => (0x20u32, m.repeat.max(1) as u32),
+            };
             let buf_id = ((m.slot as u32) + 1) & 0x0F;
-            Some((count << 16) | ((0x20 | buf_id) << 8) | 0xA0)
+            Some((repeat << 16) | ((flag | buf_id) << 8) | 0xA0)
         }
         6 => match code {
             0x43 => Some(0x1D0180), // undo
@@ -623,7 +631,12 @@ pub struct Macro {
     pub id: u16,
     pub name: String,
     pub actions: Vec<Action>,
+    /// Macro buffer slot 0..=9; the wire buffer id is `slot + 1`.
     pub slot: u8,
+    /// Repeat count (bits 16..23 of the macro key hardware code).
+    pub repeat: u8,
+    /// Trigger mode: 0 = cycle `repeat` times, 1 = while held, 2 = until key press.
+    pub trigger: u8,
 }
 
 #[derive(Clone, PartialEq)]
@@ -691,6 +704,8 @@ impl Default for Settings {
                     name: format!("宏 {}", i),
                     slot: i as u8 - 1,
                     actions: Vec::new(),
+                    repeat: 1,
+                    trigger: 0,
                 })
                 .collect(),
         }
@@ -746,6 +761,8 @@ pub fn save(s: &Settings) {
         ini.set("macros", &format!("m{}id", i), m.id.to_string());
         ini.set("macros", &format!("m{}name", i), m.name.clone());
         ini.set("macros", &format!("m{}slot", i), m.slot.to_string());
+        ini.set("macros", &format!("m{}repeat", i), m.repeat.to_string());
+        ini.set("macros", &format!("m{}trigger", i), m.trigger.to_string());
         let acts: Vec<String> = m
             .actions
             .iter()
@@ -860,11 +877,15 @@ pub fn load_from_text(txt: &str) -> Settings {
                 .get("macros", &format!("m{}acts", i))
                 .map(parse_actions)
                 .unwrap_or_default();
+            let repeat = ini.num("macros", &format!("m{}repeat", i), 1).clamp(1, 255) as u8;
+            let trigger = ini.num("macros", &format!("m{}trigger", i), 0).clamp(0, 2) as u8;
             ms.push(Macro {
                 id,
                 name,
                 slot,
                 actions,
+                repeat,
+                trigger,
             });
         }
         s.macros = ms;

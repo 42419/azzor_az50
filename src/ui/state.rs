@@ -32,7 +32,7 @@ pub enum Page {
 /// Sidebar entries: page, title and subtitle shown in the header.
 pub const NAV: [(Page, &str, &str, &str); 6] = [
     (Page::Device, "设备概览", "DEVICE", "实时状态、固件与电量"),
-    (Page::Dpi, "灵敏度 DPI", "DPI", "5 档可调，200 – 12000 DPI"),
+    (Page::Dpi, "灵敏度 DPI", "DPI", "自动识别档位，200 – 12000 DPI"),
     (Page::Lighting, "灯效", "LIGHTING", "灯效模式、速度与颜色"),
     (Page::Buttons, "按键功能", "BUTTONS", "为每个按键指定功能"),
     (
@@ -97,6 +97,7 @@ pub struct DevView {
     pub sensor: u16,
     pub sensor_code: u8,
     pub active_stage: Option<u8>,
+    pub stage_count: Option<u8>,
     pub error: String,
 }
 
@@ -114,6 +115,7 @@ impl Default for DevView {
             sensor: 0,
             sensor_code: 0,
             active_stage: None,
+            stage_count: None,
             error: "等待设备连接…".into(),
         }
     }
@@ -218,6 +220,17 @@ pub fn edit(st: State<UiState>, item: SettingItem, f: impl FnOnce(&mut UiState))
 /// Convenience wrapper for edits that only touch the settings snapshot.
 pub fn edit_setting(st: State<UiState>, item: SettingItem, f: impl FnOnce(&mut Settings)) {
     edit(st, item, |u| f(&mut u.s));
+}
+
+/// Mutates and persists local-only data (macro scripts), never scheduling a
+/// hardware write. Macro data is only uploaded by an explicit push so editing
+/// a script can never send a half-finished macro to the mouse.
+pub fn edit_local_setting(st: State<UiState>, f: impl FnOnce(&mut Settings)) {
+    let snapshot = st.with_mut(|u| {
+        f(&mut u.s);
+        u.s.clone()
+    });
+    save(&snapshot);
 }
 
 pub fn connect(st: State<UiState>, rt: State<Runtime>) {
@@ -401,6 +414,7 @@ fn apply_snapshot(st: State<UiState>, rt: State<Runtime>, snap: &DeviceSnapshot)
             sensor: info.map(|i| i.sensor).unwrap_or(0),
             sensor_code: info.map(|i| i.sensor_code).unwrap_or(0),
             active_stage: info.and_then(|i| i.active_stage),
+            stage_count: info.and_then(|i| i.stage_count),
             error: snap.error.clone(),
         };
         u.log = snap.log.clone();
@@ -412,6 +426,16 @@ fn apply_snapshot(st: State<UiState>, rt: State<Runtime>, snap: &DeviceSnapshot)
                     && !u.in_flight.contains(&SettingItem::Dpi)
                     && !u.queued.contains(&SettingItem::Dpi)
                 {
+                    // The status reply also reports the number of enabled DPI
+                    // stages stored on the mouse; adopt it so the page mirrors
+                    // the device instead of assuming the five stock defaults.
+                    if let Some(count) = info.and_then(|i| i.stage_count) {
+                        let count = count.clamp(1, 5);
+                        if u.s.dpi_count != count {
+                            u.s.dpi_count = count;
+                            active_changed = true;
+                        }
+                    }
                     let max_stage = u.s.dpi_count.saturating_sub(1).min(4);
                     let idx = active.min(max_stage);
                     if u.s.dpi_active != idx {

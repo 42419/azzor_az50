@@ -357,6 +357,14 @@ pub fn page_advanced(st: State<UiState>) {
                                                     }
                                                     _ => "—".to_string(),
                                                 });
+                                            kv_row()
+                                                .label("DPI 档位数")
+                                                .value(match dev.stage_count {
+                                                    Some(n) if dev.connected => {
+                                                        format!("{} 档", n)
+                                                    }
+                                                    _ => "—".to_string(),
+                                                });
                                             kv_row().label("电量").value(if dev.connected {
                                                 format!(
                                                     "{}%{}",

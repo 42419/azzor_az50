@@ -14,6 +14,7 @@ mod hid;
 #[path = "hid_linux.rs"]
 mod hid;
 mod ini;
+mod macro_codec;
 mod model;
 mod png;
 mod selftest;

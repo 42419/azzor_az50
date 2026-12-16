@@ -11,7 +11,7 @@ use tessera_components::md3::text::text;
 use tessera_components::row::row;
 use tessera_components::spacer::spacer;
 use tessera_foundation::modifier::ModifierExt as _;
-use tessera_ui::{remember, Color, Dp, Modifier, State};
+use tessera_ui::{remember, Dp, Modifier, State};
 
 use super::state::*;
 use super::theme::{contrast_on, rgb};
@@ -34,13 +34,8 @@ fn from_frac(x: f32) -> u16 {
 
 pub fn page_dpi(st: State<UiState>) {
     let s = st.with(|v| v.s.clone());
-    let sel_color = st.with(|v| v.sel_dpi_color).min(4);
-    let dark = st.with(|v| v.is_dark());
-    let disabled_dot = if dark {
-        Color::from_rgb_u8(90, 96, 110)
-    } else {
-        Color::from_rgb_u8(176, 181, 192)
-    };
+    let count = (s.dpi_count as usize).clamp(1, 5);
+    let sel_color = st.with(|v| v.sel_dpi_color).min(count - 1);
 
     let scroll = remember(ScrollableController::new);
     column()
@@ -58,13 +53,15 @@ pub fn page_dpi(st: State<UiState>) {
                 .children(move || {
                     section()
                         .title("DPI 档位")
-                        .subtitle("每一档可单独设定数值与指示颜色，滚轮下方的 DPI 键用于循环切换")
+                        .subtitle(format!(
+                            "鼠标当前启用 {} 个档位，已自动同步；每一档可单独设定数值与指示颜色",
+                            count
+                        ))
                         .child(move || {
-                            for i in 0..5usize {
+                            for i in 0..count {
                                 let stage = s.dpi[i];
                                 let col = rgb(s.dpi_colors[i]);
-                                let enabled = i < s.dpi_count as usize;
-                                let active = s.dpi_active as usize == i && enabled;
+                                let active = s.dpi_active as usize == i;
                                 let st1 = st;
                                 let st2 = st;
                                 row()
@@ -75,18 +72,13 @@ pub fn page_dpi(st: State<UiState>) {
                                     )
                                     .cross_axis_alignment(CrossAxisAlignment::Center)
                                     .children(move || {
-                                        text("●".to_string()).size(Dp(20.0)).color(if enabled {
-                                            col
-                                        } else {
-                                            disabled_dot
-                                        });
+                                        text("●".to_string()).size(Dp(20.0)).color(col);
                                         spacer().modifier(Modifier::new().width(Dp(8.0)));
                                         text(format!("档位 {}", i + 1)).size(Dp(14.0));
                                         spacer().modifier(Modifier::new().width(Dp(14.0)));
                                         let frac = to_frac(stage);
                                         slider(frac)
                                             .size(SliderSize::Medium)
-                                            .disabled(!enabled)
                                             .modifier(Modifier::new().weight(1.0))
                                             .on_change(move |x| {
                                                 let v = from_frac(x);
@@ -107,7 +99,6 @@ pub fn page_dpi(st: State<UiState>) {
                                                 "设为当前"
                                             })
                                             .selected(active)
-                                            .enabled(enabled)
                                             .on_click(move || {
                                                 edit_setting(st2, SettingItem::Dpi, move |s| {
                                                     if s.dpi_active != i as u8 {
@@ -152,7 +143,7 @@ pub fn page_dpi(st: State<UiState>) {
                                 .modifier(Modifier::new().fill_max_width())
                                 .cross_axis_alignment(CrossAxisAlignment::Center)
                                 .children(move || {
-                                    for (i, col) in s.dpi_colors.iter().enumerate() {
+                                    for (i, col) in s.dpi_colors.iter().take(count).enumerate() {
                                         let st4 = st;
                                         let col = *col;
                                         button()

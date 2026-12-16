@@ -96,10 +96,15 @@ fn kind_name(k: ActKind) -> &'static str {
     }
 }
 
+const MAX_MACRO_ACTIONS: usize = 158;
+
 fn record_key(st: State<UiState>, name: &'static str, vk: u16) {
-    let idx = st.with(|v| v.sel_macro) as u8;
-    edit_setting(st, SettingItem::Macro(idx), move |s| {
-        if let Some(m) = s.macros.get_mut(idx as usize) {
+    let idx = st.with(|v| v.sel_macro);
+    edit_local_setting(st, move |s| {
+        if let Some(m) = s.macros.get_mut(idx) {
+            if m.actions.len() + 2 > MAX_MACRO_ACTIONS {
+                return;
+            }
             m.actions.push(Action {
                 kind: ActKind::KeyDown,
                 code: vk,
@@ -109,6 +114,29 @@ fn record_key(st: State<UiState>, name: &'static str, vk: u16) {
             m.actions.push(Action {
                 kind: ActKind::KeyUp,
                 code: vk,
+                delay: 20,
+                vk_name: name.to_string(),
+            });
+        }
+    });
+}
+
+fn record_mouse_button(st: State<UiState>, name: &'static str, code: u16) {
+    let idx = st.with(|v| v.sel_macro);
+    edit_local_setting(st, move |s| {
+        if let Some(m) = s.macros.get_mut(idx) {
+            if m.actions.len() + 2 > MAX_MACRO_ACTIONS {
+                return;
+            }
+            m.actions.push(Action {
+                kind: ActKind::MouseDown,
+                code,
+                delay: 0,
+                vk_name: name.to_string(),
+            });
+            m.actions.push(Action {
+                kind: ActKind::MouseUp,
+                code,
                 delay: 20,
                 vk_name: name.to_string(),
             });
@@ -134,6 +162,14 @@ fn key_row(st: State<UiState>, keys: &'static [(&'static str, u16)]) {
         });
 }
 
+fn trigger_label(trigger: u8, repeat: u8) -> String {
+    match trigger {
+        1 => "按住循环".to_string(),
+        2 => "按键终止".to_string(),
+        _ => format!("按次数循环 ×{}", repeat.max(1)),
+    }
+}
+
 fn selected_macro(st: State<UiState>) -> Macro {
     let s = st.with(|v| v.s.clone());
     let sel = st
@@ -144,6 +180,8 @@ fn selected_macro(st: State<UiState>) -> Macro {
         name: "宏".into(),
         actions: Vec::new(),
         slot: 0,
+        repeat: 1,
+        trigger: 0,
     })
 }
 
@@ -166,6 +204,19 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                         key_row(st, &FKEYS[6..12]);
                         key_row(st, &SPECIAL[0..6]);
                         key_row(st, &SPECIAL[6..12]);
+                        flow_row()
+                            .modifier(Modifier::new().fill_max_width())
+                            .item_spacing(Dp(6.0))
+                            .line_spacing(Dp(4.0))
+                            .children(move || {
+                                for (name, code) in [("鼠标左键", 0x11u16), ("鼠标右键", 0x10), ("鼠标中键", 0x12)] {
+                                    let st1 = st;
+                                    button()
+                                        .tonal()
+                                        .on_click(move || record_mouse_button(st1, name, code))
+                                        .child(move || text(name.to_string()).size(Dp(13.0)));
+                                }
+                            });
                         spacer().modifier(Modifier::new().height(Dp(12.0)));
                         let st6 = st;
                         button()
@@ -211,13 +262,20 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                         let m_name = m_head.name.clone();
                         let m_count = m_head.actions.len();
                         let m_slot = m_head.slot;
+                        let m_repeat = m_head.repeat;
+                        let m_trigger = m_head.trigger;
                         column()
                             .modifier(Modifier::new().weight(1.0))
                             .cross_axis_alignment(CrossAxisAlignment::Start)
                             .children(move || {
                                 section()
                                     .title(m_name.clone())
-                                    .subtitle(format!("{} 个动作 · 槽位 {}", m_count, m_slot + 1))
+                                    .subtitle(format!(
+                                        "{} 个动作 · 槽位 {} · {}",
+                                        m_count,
+                                        m_slot + 1,
+                                        trigger_label(m_trigger, m_repeat)
+                                    ))
                                     .child(move || {
                                         row()
                                             .modifier(Modifier::new().fill_max_width())
@@ -235,23 +293,28 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                 button()
                                                     .tonal()
                                                     .on_click(move || {
-                                                        let idx = st2.with(|v| v.sel_macro) as u8;
-                                                        edit_setting(
-                                                            st2,
-                                                            SettingItem::Macro(idx),
-                                                            move |s| {
-                                                                if let Some(mm) =
-                                                                    s.macros.get_mut(idx as usize)
-                                                                {
-                                                                    mm.actions.push(Action {
-                                                                        kind: ActKind::Delay,
-                                                                        code: 0,
-                                                                        delay: 50,
-                                                                        vk_name: "延时 50ms".into(),
-                                                                    });
+                                                        let idx = st2.with(|v| v.sel_macro);
+                                                        edit_local_setting(st2, move |s| {
+                                                            if let Some(mm) = s.macros.get_mut(idx) {
+                                                                if let Some(last) = mm.actions.last_mut() {
+                                                                    if last.kind == ActKind::Delay {
+                                                                        last.delay = last
+                                                                            .delay
+                                                                            .saturating_add(50)
+                                                                            .min(9999);
+                                                                        last.vk_name =
+                                                                            format!("延时 {}ms", last.delay);
+                                                                        return;
+                                                                    }
                                                                 }
-                                                            },
-                                                        );
+                                                                mm.actions.push(Action {
+                                                                    kind: ActKind::Delay,
+                                                                    code: 0,
+                                                                    delay: 50,
+                                                                    vk_name: "延时 50ms".into(),
+                                                                });
+                                                            }
+                                                        });
                                                     })
                                                     .child(|| text("插入延时".to_string()).size(Dp(14.0)));
                                                 spacer().modifier(Modifier::new().width(Dp(8.0)));
@@ -259,20 +322,12 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                 button()
                                                     .outlined()
                                                     .on_click(move || {
-                                                        let idx = st3.with(|v| v.sel_macro) as u8;
-                                                        edit_setting(
-                                                            st3,
-                                                            SettingItem::Macro(idx),
-                                                            move |s| {
-                                                                if let Some(mm) =
-                                                                    s.macros.get_mut(idx as usize)
-                                                                {
-                                                                    if !mm.actions.is_empty() {
-                                                                        mm.actions.clear();
-                                                                    }
-                                                                }
-                                                            },
-                                                        );
+                                                        let idx = st3.with(|v| v.sel_macro);
+                                                        edit_local_setting(st3, move |s| {
+                                                            if let Some(mm) = s.macros.get_mut(idx) {
+                                                                mm.actions.clear();
+                                                            }
+                                                        });
                                                     })
                                                     .child(|| text("清空".to_string()).size(Dp(14.0)));
                                                 spacer().modifier(Modifier::new().width(Dp(8.0)));
@@ -284,6 +339,50 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                         push_macro(st4, rt4, st4.with(|v| v.sel_macro))
                                                     })
                                                     .child(|| text("下发到鼠标".to_string()).size(Dp(14.0)));
+                                            });
+                                        spacer().modifier(Modifier::new().height(Dp(8.0)));
+                                        row()
+                                            .modifier(Modifier::new().fill_max_width())
+                                            .cross_axis_alignment(CrossAxisAlignment::Center)
+                                            .children(move || {
+                                                text("触发".to_string()).size(Dp(13.0));
+                                                spacer().modifier(Modifier::new().width(Dp(6.0)));
+                                                for (label, mode) in [
+                                                    ("按次数循环", 0u8),
+                                                    ("按住循环", 1u8),
+                                                    ("按键终止", 2u8),
+                                                ] {
+                                                    let st5 = st;
+                                                    chip()
+                                                        .filter(label)
+                                                        .selected(m_trigger == mode)
+                                                        .on_click(move || {
+                                                            let idx = st5.with(|v| v.sel_macro);
+                                                            edit_local_setting(st5, move |s| {
+                                                                if let Some(mm) = s.macros.get_mut(idx) {
+                                                                    mm.trigger = mode;
+                                                                }
+                                                            });
+                                                        });
+                                                }
+                                                spacer().modifier(Modifier::new().width(Dp(12.0)));
+                                                text("次数".to_string()).size(Dp(13.0));
+                                                spacer().modifier(Modifier::new().width(Dp(6.0)));
+                                                for n in [1u8, 2, 3, 5, 10] {
+                                                    let st5 = st;
+                                                    chip()
+                                                        .filter(format!("{}", n))
+                                                        .selected(m_repeat == n)
+                                                        .enabled(m_trigger == 0)
+                                                        .on_click(move || {
+                                                            let idx = st5.with(|v| v.sel_macro);
+                                                            edit_local_setting(st5, move |s| {
+                                                                if let Some(mm) = s.macros.get_mut(idx) {
+                                                                    mm.repeat = n;
+                                                                }
+                                                            });
+                                                        });
+                                                }
                                             });
                                         spacer().modifier(Modifier::new().height(Dp(12.0)));
                                         let m = selected_macro(st);
@@ -339,23 +438,16 @@ pub fn page_macros(st: State<UiState>, rt: State<Runtime>) {
                                                         button()
                                                             .text()
                                                             .on_click(move || {
-                                                                let idx =
-                                                                    st5.with(|v| v.sel_macro) as u8;
-                                                                edit_setting(
-                                                                    st5,
-                                                                    SettingItem::Macro(idx),
-                                                                    move |s| {
-                                                                        if let Some(mm) =
-                                                                            s.macros
-                                                                                .get_mut(idx as usize)
-                                                                        {
-                                                                            if i < mm.actions.len()
-                                                                            {
-                                                                                mm.actions.remove(i);
-                                                                            }
+                                                                let idx = st5.with(|v| v.sel_macro);
+                                                                edit_local_setting(st5, move |s| {
+                                                                    if let Some(mm) =
+                                                                        s.macros.get_mut(idx)
+                                                                    {
+                                                                        if i < mm.actions.len() {
+                                                                            mm.actions.remove(i);
                                                                         }
-                                                                    },
-                                                                );
+                                                                    }
+                                                                });
                                                             })
                                                             .child(move || {
                                                                 text(label.clone()).size(Dp(13.0))
